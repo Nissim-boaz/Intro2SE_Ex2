@@ -131,7 +131,8 @@ Important settings in `.env`:
 | `MOCK_AUTH` | `1` shows the role picker with no authentication (development), `0` leaves only Google |
 | `GOOGLE_CLIENT_ID` | The OAuth Client ID from Google Cloud Console. With `MOCK_AUTH=0` the server refuses to start without it |
 | `ADMIN_EMAIL` | The main admin's Google address. Its email can only be changed here, not in the users screen |
-| `PUBLIC_URL` | The permanent address from outside, for example `https://my-pc.tailnet-name.ts.net`. Printed on start |
+| `PUBLIC_URL` | The permanent address from outside, for example `https://my-pc.tailnet-name.ts.net`. Filled in by itself when the Tailscale Funnel opens, and printed on start |
+| `TAILSCALE_FUNNEL` | `1` (the default) opens the Tailscale Funnel on start when Tailscale is installed and `MOCK_AUTH=0`. `0` keeps the site on this computer only |
 | `GEMINI_API_KEY` | A free key from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `GEMINI_MODEL` | The default is `gemini-3.8-flash` |
 | `WHISPER_MODEL` | The default is `small`. Use `base` for faster transcription |
@@ -147,16 +148,11 @@ On a phone the microphone works only over HTTPS, and Google sign-in needs an add
 1. Install Tailscale for Windows from [tailscale.com/download](https://tailscale.com/download) (or `winget install --id tailscale.tailscale`) and sign in.
 2. In the [admin console](https://login.tailscale.com/admin/dns), under DNS, turn on MagicDNS and HTTPS Certificates.
 3. Allow Funnel for your machine: in the admin console under Access controls, add the `funnel` attribute to the policy (Tailscale shows a link to do this the first time you run the command below).
-4. Start the site, then the Funnel in a second terminal:
+4. Run `python run.py`. When Tailscale is installed and `MOCK_AUTH=0`, the server opens the Funnel by itself and prints the address under "Public address (any device)". `Ctrl+C` stops the server and closes the Funnel.
 
-```bash
-python run.py               # first terminal
-tailscale funnel 5001       # second terminal; use the port printed on start
-```
+The address belongs to the computer, so it stays the same on every run on that computer, and Google needs to know it only once (see the next section). Another computer gets its own address. Phones and other devices that only visit the site don't need Tailscale.
 
-Tailscale prints the address. Put it in `.env` as `PUBLIC_URL`. Funnel stays up while that terminal is open; `Ctrl+C` stops it. Behind the Funnel the server gets plain HTTP with an `X-Forwarded-Proto: https` header, which `ProxyFix` reads (`TRUST_PROXY=1`, the default), so Flask knows the visit is secure and marks the session cookie `Secure`.
-
-Warning: with `MOCK_AUTH=1` and the Funnel open, anyone who has the address can sign in as anyone, admin included. The server prints this warning on start.
+The Funnel stays closed while `MOCK_AUTH=1`, because then anyone who has the address could sign in as anyone, admin included. `TAILSCALE_FUNNEL=0` keeps the site on this computer only. Behind the Funnel the server gets plain HTTP with an `X-Forwarded-Proto: https` header, which `ProxyFix` reads (`TRUST_PROXY=1`, the default), so Flask knows the visit is secure and marks the session cookie `Secure`.
 
 ## Google sign-in
 

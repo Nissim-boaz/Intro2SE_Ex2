@@ -3,13 +3,18 @@
 הפורט: אם PORT מוגדר (בסביבה או ב-.env) משתמשים בו כמו שהוא.
 אחרת מתחילים ב-5001 (ב-macOS פורט 5000 תפוס על ידי AirPlay Receiver)
 ועוברים לפורט הפנוי הבא אם גם הוא תפוס.
-"""
-import os
-import socket
 
+אם Tailscale מותקן ו-MOCK_AUTH=0, נפתח גם Tailscale Funnel, והאתר זמין מכל מכשיר בכתובת הקבועה
+של המחשב. TAILSCALE_FUNNEL=0 משאיר את האתר רק על המחשב הזה.
+"""
+import atexit
+import os
+import signal
+import socket
 import sys
 
 from moodleplus import ConfigError, create_app
+from moodleplus.funnel import start_funnel
 
 DEFAULT_PORT = 5001
 PORT_ATTEMPTS = 20
@@ -44,17 +49,38 @@ def choose_port(host: str = HOST) -> int:
     )
 
 
+def open_funnel(port: int) -> None:
+    """פותח את הכתובת הקבועה מבחוץ (Tailscale Funnel) וסוגר אותה כשהשרת יורד."""
+    funnel, url, note = start_funnel(
+        port,
+        mock_auth=app.config["MOCK_AUTH"],
+        enabled=os.environ.get("TAILSCALE_FUNNEL", "1").strip().lower() not in ("0", "false", "no", "off"),
+    )
+    if funnel is None:
+        print(f" * {note}", file=sys.stderr)
+        return
+    app.config["PUBLIC_URL"] = url
+    os.environ["PUBLIC_URL"] = url  # the debug reloader's child process reads it from here
+    atexit.register(funnel.close)
+    # closing the terminal or kill: exit normally so atexit closes the Funnel
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: sys.exit(0))
+
+
 if __name__ == "__main__":
     port = choose_port()
     # the debug reloader runs this file again in a child process; keep the same port there
     os.environ["PORT"] = str(port)
+    if os.environ.get("WERKZEUG_RUN_MAIN") != "true":  # in the reloader's child the parent already opened it
+        open_funnel(port)
     print(f" * Open http://localhost:{port}")
     if app.config["PUBLIC_URL"]:
-        print(f" * Public address: {app.config['PUBLIC_URL']}")
+        print(f" * Public address (any device): {app.config['PUBLIC_URL']}")
     if app.config["MOCK_AUTH"]:
         print(
             " * WARNING: MOCK_AUTH=1, sign-in has no authentication. Anyone can pick any user, admin included.\n"
-            "   If the Tailscale Funnel is open, that means anyone who has the address. Set MOCK_AUTH=0 for real use.",
+            "   The Tailscale Funnel stays closed in this mode. Set MOCK_AUTH=0 for real use.",
             file=sys.stderr,
         )
     app.run(host=HOST, port=port, debug=os.environ.get("FLASK_DEBUG") == "1", threaded=True)
