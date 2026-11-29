@@ -1,6 +1,7 @@
 # 5. Main software components
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 flowchart TB
   subgraph Browser
     P["Student phone: attend.js, audio_listener.js, chat.js"]

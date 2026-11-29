@@ -6,6 +6,7 @@ The classes are in `moodleplus/services/`. Each diagram shows the main public me
 
 ### Attendance
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 classDiagram
   class ServiceError
   class SampleLimitReached
@@ -85,6 +86,7 @@ classDiagram
 
 ### Chat and polls
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 classDiagram
   class ChatService {
     +send(course_id, sender, body, reply_to_id, anonymous, poll_id) int
@@ -119,6 +121,7 @@ classDiagram
 
 ### Recordings
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 classDiagram
   class RecordingService {
     +create(course_id, title, filename, mime, upload, uploaded_by) Recording
@@ -169,6 +172,7 @@ classDiagram
 
 ### Assignments, grades and AI grading
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 classDiagram
   class AssignmentService {
     +create(course_id, title, description, due) Assignment
@@ -245,6 +249,7 @@ classDiagram
 
 ### Users and courses
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 classDiagram
   class UserService {
     +create(email, name, role) User
@@ -290,6 +295,7 @@ classDiagram
 
 ### Attendance check-in (main feature)
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 sequenceDiagram
   actor L as Lecturer
   participant PC as Classroom computer
@@ -324,6 +330,7 @@ sequenceDiagram
 
 ### Attendance appeal and report
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 sequenceDiagram
   actor St as Student
   actor L as Lecturer
@@ -344,6 +351,7 @@ sequenceDiagram
 
 ### Recording: upload to summary
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 sequenceDiagram
   actor L as Lecturer
   participant S as RecordingService
@@ -369,6 +377,7 @@ sequenceDiagram
 
 ### AI-assisted grading
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 sequenceDiagram
   actor L as Lecturer
   participant A as AIGradingService
@@ -394,6 +403,7 @@ sequenceDiagram
 
 ### Anonymous chat message
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 sequenceDiagram
   actor St as Student
   participant C as ChatService

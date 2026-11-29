@@ -4,6 +4,7 @@
 Student, lecturer and admin. External systems: Google (sign-in) and Gemini (AI).
 
 ```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 flowchart LR
   S([Student]) --- UC1(Check in to attendance)
   S --- UC2(Appeal attendance)
