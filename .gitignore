@@ -11,3 +11,6 @@ instance/
 .DS_Store
 # real student lists stay on this computer only; the repo has fictional samples
 data/*.real.*
+
+# Claude Code personal settings
+.claude/settings.local.json

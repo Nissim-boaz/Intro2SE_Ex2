@@ -131,13 +131,12 @@ class _ApiError(Exception):
         self.code = code
 
 
-def _scripted_provider(script):
-    """A GeminiProvider that returns scripted answers instead of using the network: {model: [answer or error, ...]}."""
+def _scripted_provider(script, busy_until=None, clock=None):
+    """A GeminiProvider that returns scripted answers instead of using the network: {model: [answer or error, ...]}.
+    Each test gets its own busy-model memory, so tests don't affect each other."""
     from moodleplus.services.llm import GeminiProvider
 
     class Scripted(GeminiProvider):
-        calls = []
-
         def _call(self, model, prompt, files=None):
             self.calls.append(model)
             result = script[model].pop(0)
@@ -145,19 +144,44 @@ def _scripted_provider(script):
                 raise result
             return result
 
-    return Scripted("key", "main", fallbacks=["backup"], attempts=2, backoff_seconds=0)
+    p = Scripted("key", "main", fallbacks=["backup"], attempts=2, backoff_seconds=0,
+                 busy_until={} if busy_until is None else busy_until, clock=clock or (lambda: 1000.0))
+    p.calls = []
+    return p
 
 
-def test_gemini_retries_busy_model_then_succeeds():
-    p = _scripted_provider({"main": [_ApiError(503), '{"ok": 1}']})
+def test_gemini_retries_a_one_off_server_error_on_the_same_model():
+    p = _scripted_provider({"main": [_ApiError(500), '{"ok": 1}']})
     assert p.generate_json("x") == {"ok": 1}
     assert p.calls == ["main", "main"]
 
 
-def test_gemini_falls_back_when_main_keeps_failing():
-    p = _scripted_provider({"main": [_ApiError(503), _ApiError(504)], "backup": ['{"ok": 2}']})
+def test_gemini_goes_straight_to_backup_when_main_is_busy_and_remembers_it():
+    now = [1000.0]
+    busy = {}
+    script = {"main": [_ApiError(503), '{"ok": "main again"}'], "backup": ['{"ok": 2}', '{"ok": 3}']}
+    p = _scripted_provider(script, busy, lambda: now[0])
     assert p.generate_json("x") == {"ok": 2}
-    assert p.calls == ["main", "main", "backup"]
+    assert p.calls == ["main", "backup"]  # no waiting and no second try on the busy model
+
+    # the next job builds a new provider: it still knows main is busy and starts with the backup
+    p = _scripted_provider(script, busy, lambda: now[0])
+    assert p.generate_json("x") == {"ok": 3}
+    assert p.calls == ["backup"]
+
+    now[0] += 301  # after the cooldown main comes first again
+    p = _scripted_provider(script, busy, lambda: now[0])
+    assert p.generate_json("x") == {"ok": "main again"}
+    assert p.calls == ["main"] and "main" not in busy
+
+
+def test_gemini_timeout_counts_as_busy():
+    class ReadTimeout(Exception):
+        pass
+
+    p = _scripted_provider({"main": [ReadTimeout("timed out")], "backup": ['{"ok": 4}']})
+    assert p.generate_json("x") == {"ok": 4}
+    assert p.calls == ["main", "backup"] and "main" in p.busy_until
 
 
 def test_gemini_skips_retry_on_non_retryable_error():
@@ -167,10 +191,12 @@ def test_gemini_skips_retry_on_non_retryable_error():
 
 
 def test_gemini_gives_clear_error_when_all_fail():
-    p = _scripted_provider({"main": [_ApiError(503)] * 2, "backup": [_ApiError(503)] * 2})
+    # main is busy, so it is skipped; the backup is the last one left, so it gets its retries
+    p = _scripted_provider({"main": [_ApiError(503)], "backup": [_ApiError(503)] * 2})
     with pytest.raises(LLMError) as err:
         p.generate_json("x")
     assert "נסה שוב" in str(err.value)
+    assert p.calls == ["main", "backup", "backup"]
 
 
 def test_media_only_for_members_and_upload_only_for_lecturer(app, client):

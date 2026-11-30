@@ -23,31 +23,47 @@ class LLMProvider(ABC):
         """Send the prompt and return the decoded JSON."""
 
 
+# model -> when it may be tried first again. Shared by all providers, because the background runners build a new
+# provider for each job and the next job should already know the main model is busy.
+_BUSY_UNTIL: dict[str, float] = {}
+
+
 class GeminiProvider(LLMProvider):
     """Google Gemini through google-genai. The key is read from .env (GEMINI_API_KEY).
 
-    On the free tier the models are sometimes busy (503) or don't answer in time (504).
-    So each model gets a few tries, and if it doesn't answer we move to the next model in the list.
+    On the free tier the models are sometimes overloaded (503, 429) or don't answer in time (504, timeout).
+    An overloaded model is skipped right away in favour of the next one, and is remembered as busy for
+    BUSY_COOLDOWN_SECONDS, so the following requests go straight to the backup instead of waiting on it again.
+    After the cooldown the main model is tried first again.
     """
 
     RETRYABLE = (429, 500, 503, 504)
+    OVERLOADED = (429, 503, 504)
+    BUSY_COOLDOWN_SECONDS = 300
 
     def __init__(self, api_key: str, model: str, fallbacks: list[str] | None = None,
-                 attempts: int = 2, timeout_seconds: int = 180, backoff_seconds: float = 4):
+                 attempts: int = 2, timeout_seconds: int = 180, backoff_seconds: float = 4,
+                 busy_until: dict[str, float] | None = None, clock=None):
         if not api_key:
             raise LLMError("לא הוגדר GEMINI_API_KEY בקובץ .env, ולכן אין סיכום")
+        import time
+
         self.api_key = api_key
         self.models = [model] + [m for m in (fallbacks or []) if m and m != model]
         self.attempts = attempts
         self.timeout_seconds = timeout_seconds
         self.backoff_seconds = backoff_seconds
+        self.busy_until = _BUSY_UNTIL if busy_until is None else busy_until
+        self.clock = clock or time.monotonic
 
     def generate_json(self, prompt: str, files: list[tuple[str, bytes]] | None = None) -> dict:
         """files: files the model should see itself, as (mime, bytes). A scanned PDF or a diagram image, for example.
 
-            for each model (the main one, then the fallbacks):
+            order the models: the ones not marked busy first (main, then fallbacks), the busy ones last
+            for each model:
                 try up to `attempts` times:
-                    success -> return the JSON
+                    success -> return the JSON (and the model is no longer busy)
+                    overloaded, and another model is left -> mark it busy, move to the next one now
                     an error that won't go away (e.g. no such model) -> move to the next model
                     otherwise wait a little longer each time and try again
             all failed -> LLMError
@@ -55,17 +71,42 @@ class GeminiProvider(LLMProvider):
         import time
 
         last_error = None
-        for model in self.models:
+        order = self._order()
+        for i, model in enumerate(order):
+            is_last = i == len(order) - 1
             for attempt in range(self.attempts):
                 try:
-                    return parse_json(self._call(model, prompt, files))
+                    result = parse_json(self._call(model, prompt, files))
+                    self.busy_until.pop(model, None)
+                    return result
                 except Exception as err:
                     last_error = err
+                    if self._overloaded(err):
+                        self.busy_until[model] = self.clock() + self.BUSY_COOLDOWN_SECONDS
+                        if not is_last:
+                            break  # don't wait for a busy model while another one may answer now
                     if not self._retryable(err):
                         break  # a model that doesn't exist, for example: no point retrying, move to the next
                     if attempt + 1 < self.attempts:
                         time.sleep(self.backoff_seconds * (attempt + 1))
         raise LLMError(f"Gemini לא ענה כרגע. נסה שוב בעוד כמה דקות ({last_error})")
+
+    def _order(self) -> list[str]:
+        """The models to try, in order: the ones not marked busy first, then the busy ones as a last resort."""
+        now = self.clock()
+        free = [m for m in self.models if self.busy_until.get(m, 0) <= now]
+        return free + [m for m in self.models if m not in free]
+
+    @classmethod
+    def _overloaded(cls, err: Exception) -> bool:
+        """The model is busy or too slow right now (as opposed to a one-off server error or bad JSON)."""
+        if isinstance(err, LLMError):
+            return False
+        return getattr(err, "code", None) in cls.OVERLOADED or cls._timed_out(err)
+
+    @staticmethod
+    def _timed_out(err: Exception) -> bool:
+        return "timeout" in type(err).__name__.lower() or "timed out" in str(err).lower()
 
     def _call(self, model: str, prompt: str, files: list[tuple[str, bytes]] | None = None) -> str:
         """One request to one model. Returns the answer's text."""
@@ -86,8 +127,7 @@ class GeminiProvider(LLMProvider):
         """Errors worth trying again: busy or rate-limited, a timeout, or JSON that didn't parse."""
         if isinstance(err, LLMError):  # invalid JSON: the next try may work
             return True
-        code = getattr(err, "code", None)
-        return code in cls.RETRYABLE or "timeout" in type(err).__name__.lower() or "timed out" in str(err).lower()
+        return getattr(err, "code", None) in cls.RETRYABLE or cls._timed_out(err)
 
 
 def parse_json(text: str) -> dict:
