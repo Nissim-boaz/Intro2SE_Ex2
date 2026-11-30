@@ -190,11 +190,13 @@ class AIGradingService:
 
     # ----- running -----
     def to_review(self, assignment_id: int) -> list[int]:
-        """Submissions of the course's students not yet reviewed by the AI, or resubmitted after the review."""
+        """Submissions of the course's students not yet reviewed by the AI, resubmitted after the review,
+        or whose review failed (Gemini busy, for example), so running the check again picks them up."""
         rows = self.db.execute(
             "SELECT s.id FROM submissions s JOIN assignments a ON a.id = s.assignment_id "
             "JOIN enrollments e ON e.user_id = s.student_id AND e.course_id = a.course_id AND e.role = 'student' "
-            "WHERE s.assignment_id = ? AND (s.ai_at = 0 OR s.ai_at < s.submitted_at) ORDER BY s.id",
+            "WHERE s.assignment_id = ? AND (s.ai_at = 0 OR s.ai_at < s.submitted_at "
+            "OR (s.ai_grade IS NULL AND s.ai_error != '')) ORDER BY s.id",
             (assignment_id,))
         return [r[0] for r in rows]
 

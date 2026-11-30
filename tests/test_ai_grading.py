@@ -138,6 +138,12 @@ def test_a_failed_review_is_kept_per_submission(world):
     a2 = ai.assignments.get(a.id)
     assert a2.ai_status == "done" and "1 הגשות לא נבדקו" in a2.ai_error
 
+    # running the check again reviews only the one that failed, without "redo" for the whole class
+    llm = FakeLLM()
+    ai.run(a.id, ai.request(a.id), llm)
+    assert len([p for p in llm.prompts if "ההגשה של הסטודנט" in p]) == 1
+    assert ai.assignments.submission_of(a.id, students[0].id).ai_grade == 60
+
 
 def test_reading_documents(tmp_path):
     docx = tmp_path / "w.docx"

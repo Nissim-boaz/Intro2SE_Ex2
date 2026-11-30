@@ -4,7 +4,7 @@ What we chose for each part of the system, why, and how we tried it.
 
 | Area | Tool | Why | Alternatives | How we tried it |
 |---|---|---|---|---|
-| Web framework | Flask 3.1, Python 3.12+ | Small and simple, one process, blueprints keep routes thin | Django, FastAPI | The whole app runs on it; 224 automated tests use the Flask test client |
+| Web framework | Flask 3.1, Python 3.12+ | Small and simple, one process, blueprints keep routes thin | Django, FastAPI | The whole app runs on it; 227 automated tests use the Flask test client |
 | Database | SQLite in WAL mode | No setup, one file, enough for a class of about 100 students | PostgreSQL | Used by the running app and by every test (a temporary database per test) |
 | Sign-in | Google ID token, checked with `google-auth` | Students already have Google accounts, and we store no passwords | Email and password | A real Google Cloud OAuth client, on `localhost` and on the Tailscale address. Tests cover the token checks with our own test keys |
 | HTTPS address | Tailscale Funnel | Phones allow the microphone only over HTTPS; Funnel gives a free, permanent address | ngrok, Cloudflare Tunnel | Running: the site opens from outside on its `ts.net` address, and the session cookie is marked `Secure` there |
@@ -14,9 +14,9 @@ What we chose for each part of the system, why, and how we tried it.
 | Transcription | faster-whisper, `small` model, on the local machine | Free, and the audio stays on our computer | Cloud speech services | The same real recording was transcribed. Tests use a fake transcriber |
 | Summaries and homework review | Google Gemini (`google-genai`), `gemini-3.8-flash` with `gemini-3.5-flash-lite` as fallback | Free tier; reads text, code, Word, PowerPoint, PDF and images | Other hosted models, a local model | Real calls: the recording above got a summary and chapters, and a real submission got a suggested grade with deductions. We also saw the model return "overloaded" (503), so the client retries and then falls back to the second model |
 | File reading | openpyxl (XLSX), pypdf (PDF) | Import student lists and grades; read submissions | pandas | A real Moodle participants export was imported; tests cover CSV, XLSX and PDF |
-| Testing | pytest | Simple, with fakes there is no network and no model | unittest | `pytest -q`: 224 tests in 18 files, all pass |
+| Testing | pytest | Simple, with fakes there is no network and no model | unittest | `pytest -q`: 227 tests in 18 files, all pass |
 | Front end | Jinja templates, plain JavaScript, CSS | No build step; Hebrew, right to left, phone first | React, Vue | Used on phones and on a computer |
-| Writing the code | Claude Code | We described each feature and reviewed what it wrote. For the hard parts we used existing libraries (faster-whisper, google-auth, openpyxl, pypdf) instead of writing our own | Writing everything by hand | The whole app was built this way, and the 224 tests in `tests/` check the code it wrote |
+| Writing the code | Claude Code | We described each feature and reviewed what it wrote. For the hard parts we used existing libraries (faster-whisper, google-auth, openpyxl, pypdf) instead of writing our own | Writing everything by hand | The whole app was built this way, and the 227 tests in `tests/` check the code it wrote |
 
 ## Notes
 - The phone ignores a tone that is less than 14 dB above the room noise. This is a setting in `audio_listener.js`. If a phone can't decode the signal, the lecturer marks the student by hand.
