@@ -321,3 +321,29 @@ def test_lecturer_cannot_check_in_or_see_student_panel(app, client):
     code = AudioTokenService.decode(client.get("/api/attendance/samples/1/live").get_json()["audio_symbols"])
     assert client.post("/api/attend/1", json={"audio_code": code}).status_code == 403
     assert client.get(f"/api/courses/{course.id}/attendance/panel").status_code == 403
+
+
+def test_screen_qr_leads_to_attendance_tab_after_sign_in(app, client, monkeypatch):
+    import segno
+
+    clock, lect, stud, course = _http_setup(app)
+    app.config["PUBLIC_URL"] = "https://class.example.ts.net"
+    links = []
+    real_make = segno.make
+    monkeypatch.setattr(segno, "make", lambda link, **kw: links.append(link) or real_make(link, **kw))
+    login(client, lect.id)
+    client.post(f"/courses/{course.id}/attendance/samples", data={"lesson_number": 1})
+    page = client.get("/attendance/samples/1/screen").get_data(as_text=True)
+    # הברקוד מצביע על הכתובת הציבורית, לא על localhost של המחשב בכיתה
+    assert "<svg" in page and links == ["https://class.example.ts.net/attendance/samples/1/join"]
+
+    # סטודנט שעוד לא מחובר: קודם להתחברות, ואחריה ישר ללשונית הנוכחות של הקורס
+    phone = app.test_client()
+    res = phone.get("/attendance/samples/1/join")
+    assert res.status_code == 302 and "/login" in res.headers["Location"]
+    phone.get(res.headers["Location"])
+    res = phone.post("/auth/mock", data={"user_id": stud.id})
+    assert res.headers["Location"].startswith("/attendance/samples/1/join")
+    res = phone.get(res.headers["Location"])
+    assert res.status_code == 302 and res.headers["Location"].endswith(f"/courses/{course.id}#attendance")
+    assert "בצע נוכחות" in phone.get(f"/api/courses/{course.id}/attendance/panel").get_data(as_text=True)

@@ -25,7 +25,10 @@
 
     <div class="stage-timer" id="timer" aria-live="off">--:--</div>
 
-    <p class="stage-hint">פתחו את עמוד הקורס בטלפון ולחצו על <strong>״בצע נוכחות״</strong>. הטלפון יקשיב כמה שניות לצליל מהרמקול.</p>
+    <div class="stage-join">
+      <div class="join-qr" role="img" aria-label="ברקוד שמוביל לנוכחות בעמוד הקורס">{{ join_qr|safe }}</div>
+      <p class="stage-hint">סרקו את הברקוד בטלפון (או פתחו את עמוד הקורס) ולחצו על <strong>״בצע נוכחות״</strong>. הטלפון יקשיב כמה שניות לצליל מהרמקול.</p>
+    </div>
 
     <div class="stage-actions">
       <span class="pill" id="sound-state">הצליל כבוי</span>

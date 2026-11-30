@@ -19,7 +19,7 @@ A course website built for assignment 2 of Introduction to Software Engineering.
 
 ## Demo video
 
-[Demo video (Google Drive)](PASTE-DRIVE-LINK-HERE)
+[Demo video (Google Drive)](https://drive.google.com/file/d/1LlrGRPRXys1Xu7cw3Z-y1VokQSZ98FZZ/view?usp=sharing)
 
 ## Project documents
 
@@ -40,7 +40,7 @@ There are three roles. The **admin** manages users and courses and imports stude
 
 The five features from the brief:
 
-1. **Attendance (the main feature).** The lecturer opens a sample, and the classroom computer plays a high-frequency signal that carries a code that changes every 4 seconds. Students tap "בצע נוכחות" (check in), the phone decodes the code and sends it, and their names appear live on the projected screen. The lecturer can mark a student by hand, a student can appeal a missed sample, and the lesson report exports to a CSV that opens in Excel.
+1. **Attendance (the main feature).** The lecturer opens a sample, and the classroom computer plays a high-frequency signal that carries a code that changes every 4 seconds. Students scan the QR code on the screen, which takes them to the course's attendance tab (after Google sign-in if needed), and tap "בצע נוכחות" (check in). The QR is only a shortcut: checking in still needs the sound code, so a photo of it sent outside the room is not enough. Then the phone decodes the code and sends it, and their names appear live on the projected screen. The lecturer can mark a student by hand, a student can appeal a missed sample, and the lesson report exports to a CSV that opens in Excel.
 2. **Comments and suggestions.** A WhatsApp-style chat for each course, with replies, reactions and search. A message can be sent anonymously, and then only the admin can see who sent it. Students can also send requests to the admins.
 3. **Polls.** The lecturer creates a poll in the chat, anonymous or open, and the results update live.
 4. **Recording summaries.** The lecturer uploads a recording. faster-whisper transcribes it on the local machine, and Gemini writes a summary, key points and chapters with timestamps. The lecturer can edit the draft before publishing it.
@@ -167,4 +167,4 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 224 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+There are 225 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.

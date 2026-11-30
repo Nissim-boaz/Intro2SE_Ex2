@@ -1,4 +1,5 @@
 """נוכחות: פתיחת דגימה, מסך המרצה עם הצליל והרשימה החיה, רישום הסטודנט בקול, ודוחות."""
+import segno
 from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, url_for
 
 from ..db import get_db
@@ -65,12 +66,20 @@ def open_sample(course_id: int):
     return redirect(url_for("attendance.screen", sample_id=sample.id))
 
 
+def _join_qr_svg(sample_id: int) -> str:
+    """ברקוד לקישור ההצטרפות. הכתובת היא PUBLIC_URL, כי הטלפונים לא מגיעים ל-localhost של המחשב בכיתה."""
+    path = url_for("attendance.join", sample_id=sample_id)
+    public = current_app.config.get("PUBLIC_URL")
+    link = public + path if public else url_for("attendance.join", sample_id=sample_id, _external=True)
+    return segno.make(link, error="m").svg_inline(scale=1, border=2, omitsize=True, dark="#111", light="#fff")
+
+
 @bp.get("/attendance/samples/<int:sample_id>/screen")
 @login_required
 def screen(sample_id: int):
     service, sample = _manage_sample(sample_id)
     course = CourseService(get_db()).get(sample.course_id)
-    return render_template("attendance/screen.html", sample=sample, course=course)
+    return render_template("attendance/screen.html", sample=sample, course=course, join_qr=_join_qr_svg(sample_id))
 
 
 @bp.get("/api/attendance/samples/<int:sample_id>/live")
@@ -191,6 +200,16 @@ def resolve_appeal(appeal_id: int):
 
 
 # ---------- student ----------
+@bp.get("/attendance/samples/<int:sample_id>/join")
+@login_required
+def join(sample_id: int):
+    """הקישור שבברקוד על מסך המרצה. מי שלא מחובר עובר קודם בהתחברות עם Google וחוזר לכאן,
+    ומכאן ללשונית הנוכחות בעמוד הקורס, שם הכפתור ״בצע נוכחות״. הברקוד רק חוסך את החיפוש של הקורס:
+    הרישום עצמו עדיין דורש את הקוד הקולי, אז צילום של הברקוד מחוץ לכיתה לא מספיק."""
+    sample = build_service().get_sample(sample_id)
+    return redirect(url_for("courses.show", course_id=sample.course_id, _anchor="attendance"))
+
+
 @bp.get("/api/courses/<int:course_id>/attendance/panel")
 @login_required
 def student_panel(course_id: int):

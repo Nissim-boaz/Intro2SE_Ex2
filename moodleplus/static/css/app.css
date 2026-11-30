@@ -395,6 +395,9 @@ body.stage {
 .stage-count > span:first-child { font-size: clamp(56px, 7vw, 120px); font-weight: 800; line-height: 1; color: var(--brand); font-variant-numeric: tabular-nums; }
 .stage-count-label { font-size: clamp(20px, 2vw, 30px); color: var(--ink-2); font-weight: 500; }
 .stage-hint { font-size: clamp(16px, 1.4vw, 21px); color: var(--ink-2); max-width: 36ch; }
+.stage-join { display: flex; align-items: center; gap: clamp(16px, 2vw, 28px); flex-wrap: wrap; }
+.join-qr { width: clamp(160px, 30vh, 300px); flex: none; border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-pop); }
+.join-qr svg { display: block; width: 100%; height: auto; }
 .stage-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .stage-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(255,255,255,.86); backdrop-filter: blur(10px); padding: 16px; }
 .stage-overlay-card { background: var(--surface); border-radius: 28px; box-shadow: var(--shadow-pop); padding: 40px 32px; width: min(520px, 100%); display: grid; gap: 16px; text-align: center; justify-items: center; }
