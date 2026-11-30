@@ -27,6 +27,9 @@
       <div class="g_id_signin" data-type="standard" data-size="large" data-shape="pill"
            data-text="signin_with" data-locale="he" data-width="320" style="display:flex;justify-content:center"></div>
       <p class="xsmall muted" style="text-align:center">רק חשבונות שמנהל המערכת הוסיף יכולים להיכנס</p>
+      {% if google_blocked_here %}
+      <p class="xsmall" style="text-align:center">גוגל לא מאפשרת להיכנס מכתובת IP. במחשב של השרת פתחו את האתר דרך <span dir="ltr">localhost</span>, ומטלפון דרך הכתובת הקבועה של האתר.</p>
+      {% endif %}
     {% elif not mock_auth %}
       <p class="muted">ההתחברות עם Google עוד לא הוגדרה. צריך להגדיר GOOGLE_CLIENT_ID בקובץ ההגדרות.</p>
     {% endif %}

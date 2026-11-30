@@ -24,7 +24,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 - **The quality of the AI output.** A test can check the format and the rules (deductions that add up to what the grade lost, a suggestion that stays hidden until the lecturer approves it), but not whether a summary is good. We checked that on a real recording and a real submission.
 
 ## Test map
-238 tests in 19 files, all passing.
+242 tests in 19 files, all passing.
 
 | Class under test | File | Tests | What it checks |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | `AIGradingService`, `SubmissionReviewer`, `ClassComparer` | `test_ai_grading.py` | 10 | suggestions only, approve one or all, class note, copy flag, only new work is reviewed, deductions in the feedback, reading documents |
 | `ContentService` | `test_content.py` | 5 | blocks in order, moving, editing, students can't add |
 | `UserService`, `StudentImporter` | `test_users.py` | 11 | CSV and Moodle XLSX import, duplicate and invalid emails, the last admin is protected |
-| `GoogleTokenVerifier`, admin email | `test_google_signin.py` | 16 | signature, audience, expiry, verified email, only registered users, `Secure` cookie over HTTPS, the development-mode strip |
+| `GoogleTokenVerifier`, admin email | `test_google_signin.py` | 20 | signature, audience, expiry, verified email, only registered users, `Secure` cookie over HTTPS, the development-mode strip, moving the sign-in page off an IP address |
 | `SignupService` | `test_signups.py` | 4 | validation, approve and reject, the full path to signing in, the bot trap |
 | `RequestService` | `test_requests.py` | 9 | who can see a request, status changes, deletion after 7 days, admins can reply without a name |
 | `EnrollmentService`, routes | `test_permissions.py` | 13 | course roles, outsiders blocked, admin-only pages, sign-in flow |

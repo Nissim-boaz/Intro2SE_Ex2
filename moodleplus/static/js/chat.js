@@ -174,9 +174,21 @@
     const bars = [...list.querySelectorAll(".day-divider")];
     let current = -1;
     bars.forEach((b, i) => { if (b.getBoundingClientRect().top <= top) current = i; });
-    bars.forEach((b, i) => b.classList.toggle("covered", i < current));
+    bars.forEach((b, i) => {
+      b.classList.toggle("covered", i < current);
+      // "floating": the bar is stuck at the top and messages pass under it (not just sitting in its place)
+      const next = b.nextElementSibling;
+      b.classList.toggle("floating", i === current && !!next && next.getBoundingClientRect().top < b.getBoundingClientRect().bottom - 2);
+    });
   }
   scroller.addEventListener("scroll", syncStuckDays, { passive: true });
+  // the floating day bar shows while scrolling and fades 1.5 seconds after it stops, so it doesn't cover a message
+  let dayIdle = null;
+  scroller.addEventListener("scroll", () => {
+    list.classList.add("days-scrolling");
+    clearTimeout(dayIdle);
+    dayIdle = setTimeout(() => list.classList.remove("days-scrolling"), 1500);
+  }, { passive: true });
 
   // Put a day divider before the first message of each day.
   function renderDays() {

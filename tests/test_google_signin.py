@@ -218,3 +218,41 @@ def test_mock_sessions_end_when_mock_mode_is_turned_off(tmp_path):
         real.extensions["google_verifier"] = _FakeVerifier("m@test.ac.il")
         assert same_browser.post("/auth/google", json={"credential": "x"}).get_json()["ok"]
         assert same_browser.get("/").status_code == 200  # a Google session is fine
+
+
+# ---------- Google refuses sign-in from an IP address (origin_mismatch) ----------
+def _signin_app(tmp_path, **cfg):
+    return create_app(TestConfig, DATABASE=str(tmp_path / "ip.db"), UPLOAD_DIR=str(tmp_path / "u"),
+                      MOCK_AUTH=False, GOOGLE_CLIENT_ID=CLIENT_ID, **cfg).test_client()
+
+
+def test_sign_in_on_an_ip_address_moves_to_the_public_address(tmp_path):
+    client = _signin_app(tmp_path, PUBLIC_URL="https://pc.tail.ts.net")
+    r = client.get("/login?next=/courses/1", base_url="http://192.168.1.103:5001",
+                   environ_base={"REMOTE_ADDR": "192.168.1.50"})
+    assert r.status_code == 302
+    assert r.headers["Location"] == "https://pc.tail.ts.net/login?next=/courses/1"
+
+
+def test_sign_in_on_this_computers_ip_moves_to_localhost(tmp_path):
+    # even with PUBLIC_URL set: on this computer localhost works when the tunnel is down
+    client = _signin_app(tmp_path, PUBLIC_URL="https://pc.tail.ts.net")
+    r = client.get("/login", base_url="http://192.168.1.103:5001", environ_base={"REMOTE_ADDR": "192.168.1.103"})
+    assert r.headers["Location"] == "http://localhost:5001/login"
+    r = client.get("/login", base_url="http://127.0.0.1:5001", environ_base={"REMOTE_ADDR": "127.0.0.1"})
+    assert r.headers["Location"] == "http://localhost:5001/login"
+
+
+def test_sign_in_from_another_device_on_an_ip_shows_a_hint(tmp_path):
+    client = _signin_app(tmp_path, PUBLIC_URL="")
+    r = client.get("/login", base_url="http://192.168.1.103:5001", environ_base={"REMOTE_ADDR": "192.168.1.50"})
+    assert r.status_code == 200
+    assert "גוגל לא מאפשרת להיכנס מכתובת IP" in r.get_data(as_text=True)
+
+
+def test_host_names_are_never_redirected(tmp_path):
+    client = _signin_app(tmp_path, PUBLIC_URL="https://pc.tail.ts.net")
+    for base in ("http://localhost:5001", "https://other-name.ts.net"):
+        r = client.get("/login", base_url=base)
+        assert r.status_code == 200
+        assert "גוגל לא מאפשרת" not in r.get_data(as_text=True)

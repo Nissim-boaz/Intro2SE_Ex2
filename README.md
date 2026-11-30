@@ -147,6 +147,8 @@ Warning: with `MOCK_AUTH=1` and the Funnel open, anyone who has the address can 
 
 Changes to the origins can take a few minutes to apply on Google's side.
 
+Google never accepts sign-in from an IP address such as `http://192.168.1.103:5001` (error 400 `origin_mismatch`). If the sign-in page is opened that way, it moves to `localhost` when the browser is on the server's computer, and otherwise to `PUBLIC_URL`. A phone needs the Funnel running.
+
 ### Development mode
 
 - Real sign-in: `MOCK_AUTH=0`. Sign in with Google as the admin (`ADMIN_EMAIL`).
@@ -167,4 +169,4 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 238 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+There are 242 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.

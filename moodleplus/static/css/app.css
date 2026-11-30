@@ -986,6 +986,9 @@ details.fold:not([open]) > summary { margin-bottom: 0; }
 
 /* a day bar that the next one already covers at the top fades out */
 .day-divider.covered { visibility: hidden; }
+.day-divider span { transition: opacity .3s var(--ease); }
+.day-divider.floating span { opacity: 0; }
+.days-scrolling .day-divider.floating span { opacity: 1; transition-duration: .12s; }
 
 /* ---------- pinned messages ---------- */
 .pinned-bar {

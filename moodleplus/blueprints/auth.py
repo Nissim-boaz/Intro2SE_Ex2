@@ -1,4 +1,7 @@
 """Sign-in: a Google ID token, or MOCK_AUTH mode for development and demos."""
+import ipaddress
+from urllib.parse import urlsplit
+
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
 from ..db import get_db
@@ -19,16 +22,49 @@ def _safe_next(value: str | None) -> str:
     return url_for("courses.index")
 
 
+def _opened_by_ip() -> bool:
+    """True when the page was opened through an IP address rather than a host name."""
+    try:
+        ipaddress.ip_address(urlsplit("//" + request.host).hostname or "")
+    except ValueError:
+        return False
+    return True
+
+
+def _sign_in_address() -> str | None:
+    """Where to send the sign-in page when it was opened through an IP address.
+
+    Google accepts sign-in only from the origins listed in Google Cloud Console (localhost and
+    PUBLIC_URL), never from an IP address such as http://192.168.1.103:5001, so the button there fails
+    with origin_mismatch. On an IP address we move to localhost when the browser runs on this same computer
+    (that works even when the tunnel is down), and otherwise to PUBLIC_URL. Host names are left alone,
+    so a wrong PUBLIC_URL can't cause a redirect loop.
+    """
+    if not _opened_by_ip():
+        return None
+    path = request.full_path.rstrip("?")
+    address = urlsplit("//" + request.host)
+    remote = request.remote_addr or ""
+    # this computer first: localhost works here even when the tunnel isn't running
+    if remote in ("127.0.0.1", "::1") or remote == address.hostname:
+        return f"http://localhost{f':{address.port}' if address.port else ''}{path}"
+    public = current_app.config["PUBLIC_URL"]
+    return public + path if public else None
+
+
 @bp.get("/login")
 def login():
     """The sign-in page. Remembers where to return to after signing in."""
     if current_user():
         return redirect(_safe_next(request.args.get("next")))
+    if current_app.config["GOOGLE_CLIENT_ID"] and (target := _sign_in_address()):
+        return redirect(target)
     session["next"] = _safe_next(request.args.get("next"))
     users = UserService(get_db()).list() if current_app.config["MOCK_AUTH"] else []
     return render_template(
         "auth/login.html",
         google_client_id=current_app.config["GOOGLE_CLIENT_ID"],
+        google_blocked_here=_opened_by_ip(),
         mock_users=users,
     )
 
