@@ -954,14 +954,8 @@ details.fold:not([open]) > summary { margin-bottom: 0; }
 /* back link: full label at the top; once you scroll it shrinks to a round arrow bubble and keeps floating */
 .back-link { transition: padding .22s var(--ease), gap .22s var(--ease), box-shadow .2s; }
 .back-link span { display: inline-block; max-width: 70vw; transition: max-width .25s var(--ease), opacity .18s; }
-/* the round bubble moves to the left edge, where RTL lines end, so it doesn't cover the start of headings and text */
-.back-link { display: flex; }
-.back-link.compact {
-  gap: 0; padding: 8px 12px; box-shadow: var(--shadow); margin-inline-start: auto;
-  background: var(--bg); animation: back-pop .2s var(--ease);
-}
+.back-link.compact { gap: 0; padding: 8px 12px; box-shadow: var(--shadow); }
 .back-link.compact span { max-width: 0; opacity: 0; }
-@keyframes back-pop { from { opacity: 0; transform: scale(.85); } }
 .back-link { transition: padding .22s var(--ease), gap .22s var(--ease), box-shadow .2s, opacity .15s; }
 
 /* ---------- reactions: "+" for any emoji ---------- */
