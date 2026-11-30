@@ -43,6 +43,8 @@ The speaker and the microphone are checked by hand in the room, since automated 
 3. From the far end of the room, check that the level rises and the decoded code matches the computer.
 If a phone still can't decode the signal, the lecturer marks the student by hand.
 
+We ran this check in an auditorium, with the computer's own speaker and with an external speaker, and attendance by sound worked with both.
+
 ## Done when
 - All pytest tests pass.
 - The sound check above decodes the code on the phones.
