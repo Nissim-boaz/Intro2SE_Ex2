@@ -5,7 +5,7 @@ Moodle+ is a course website in Hebrew, designed for phones first. The main featu
 
 ## Results
 - All five features in the brief work in the app, plus admin screens, sign-up requests, a gradebook with weights, and appeals.
-- 228 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
+- 238 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
 - Real runs worked: attendance by sound in an auditorium, both with the computer's own speaker and with an external speaker; Google sign-in, a permanent HTTPS address through Tailscale Funnel, a lesson recording through ffmpeg, Whisper and Gemini, and an AI review of a real submission.
 
 ## What worked well

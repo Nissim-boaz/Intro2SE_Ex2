@@ -40,3 +40,21 @@ flowchart TB
 | Requests | Requests from users to the admins | `services/requests.py` |
 | Front end | Templates, JavaScript and CSS; static files are cached and text is sent compressed | `templates/`, `static/`, `web_speed.py` |
 | Signal test page | `/debug/audio`: level bars and the decoded code, to check the signal in a room | `blueprints/debug.py` |
+
+## How the components depend on each other
+- Routes depend on services, and services depend on the database connection and on each other, never on Flask. So every rule can be tested without a web server.
+- `AttendanceService` gets an `AudioTokenService` and a `TokenClock` in its constructor. `AttendanceReport` and `AttendanceAppealService` are built on top of `AttendanceService` instead of reading the tables again.
+- `ChatService` gets an optional `PollService` (`poll_reader`) to attach polls to messages, so the chat doesn't know how votes are counted.
+- `LessonSummarizer`, `LessonFeedbackWriter`, `SubmissionReviewer` and `ClassComparer` all get an `LLMProvider`. `BackgroundJobRunner` also gets a `Transcriber`.
+- Files go through `FileStore`, so no service builds a path on disk by itself.
+
+## Design decisions
+| Decision | Why |
+|---|---|
+| Layers: thin routes, services with all the logic, SQL only in services | One place for each rule; the services are tested directly, with no HTTP |
+| `LLMProvider` and `Transcriber` are abstract classes (Strategy). `GeminiProvider` and `WhisperTranscriber` implement them | Gemini or Whisper can be swapped for another model (or a local one) without touching the services, and the tests use fakes |
+| The clock is injected (`TokenClock`, or a `clock` function in the assignment, exam and AI grading services) | Time rules (4-second windows, due dates, closing a sample) are tested exactly, with no waiting |
+| The attendance code is computed (HMAC of the secret, the sample and the time window), not stored | Nothing to leak from the database, and nothing to clean up |
+| Errors are classes (`ServiceError` with `ValidationError`, `NotFound`, `Forbidden`), each with an HTTP status | Services raise a clear message, and one handler in the app turns it into a page or JSON |
+| Long jobs (transcription, summaries, AI grading) run in background runners with their own database connection | The upload returns at once, and the page polls for the status |
+| Anonymity is applied on the server (`SenderMask`) | The sender's name never reaches the browser of someone who isn't allowed to see it |

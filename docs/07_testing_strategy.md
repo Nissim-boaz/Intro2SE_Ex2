@@ -12,8 +12,20 @@ Show that each class in the services layer (see [components](05_components.md)) 
 - **Layers:** routes only call services, so testing the services covers the rules. Route tests check that each role sees and does only what it should.
 - **Real runs** for what the fakes can't show: Google sign-in, the Tailscale address, and a real recording and a real submission through Whisper and Gemini (see the [tools report](01_tools_report.md)).
 
+## Test levels
+| Level | What | How |
+|---|---|---|
+| Unit | One service class and its rules | pytest, a temporary database, fakes for time, AI and Google |
+| Integration | Routes, permissions, sign-in, the response a page gets | pytest with the Flask test client |
+| System (manual) | The whole app on real devices: sound in a room, Google sign-in, Tailscale, Whisper and Gemini | By hand, with phones and the classroom computer |
+| Acceptance | The demo in class | The checklist below |
+
+## What is not covered by automated tests, and why
+- **The JavaScript in the browser** (playing and decoding the sound, the chat screen). It depends on a real speaker, a real microphone and the phone's browser, so it is checked by hand on phones, with the `/debug/audio` page. The server side of every request it makes is tested.
+- **The quality of the AI output.** A test can check the format and the rules (deductions that add up to what the grade lost, a suggestion that stays hidden until the lecturer approves it), but not whether a summary is good. We checked that on a real recording and a real submission.
+
 ## Test map
-228 tests in 18 files, all passing.
+238 tests in 19 files, all passing.
 
 | Class under test | File | Tests | What it checks |
 |---|---|---|---|
@@ -35,6 +47,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | `EnrollmentService`, routes | `test_permissions.py` | 13 | course roles, outsiders blocked, admin-only pages, sign-in flow |
 | Public pages | `test_pages.py` | 3 | privacy and terms pages are open to everyone |
 | Static files (`web_speed.py`) | `test_web_speed.py` | 2 | versioned files with long caching, compressed text |
+| Display names (`models.py`) | `test_names.py` | 10 | the greeting and the avatar letter skip titles like ד״ר, פרופ׳ and מר |
 
 ## Checking the sound in a room
 The speaker and the microphone are checked by hand in the room, since automated tests can't reach them:
@@ -45,6 +58,17 @@ If a phone still can't decode the signal, the lecturer marks the student by hand
 
 We ran this check in an auditorium, with the computer's own speaker and with an external speaker, and attendance by sound worked with both.
 
+## Acceptance checklist for the demo in class
+1. The lecturer opens a sample, and students scan the QR code and check in from their own phones, Android and iPhone.
+2. The names appear on the projected screen while the sample is open.
+3. A student whose phone misses the signal is marked by hand, and the mark is labeled in the report.
+4. The lesson report exports to a CSV that opens in Excel, in Hebrew.
+5. A student sends an anonymous message, and the lecturer doesn't see the name.
+6. The lecturer creates a poll, and the results change as students vote.
+7. A recording that was uploaded before class shows its summary and chapters.
+8. A submission shows its AI suggestion, with the deductions and the class note, and the lecturer approves it.
+
 ## Done when
 - All pytest tests pass.
 - The sound check above decodes the code on the phones.
+- Every item in the acceptance checklist works in the demo.

@@ -45,6 +45,26 @@ flowchart LR
   - The phone can't decode the signal: the lecturer marks the student by hand (UC-8), or the student appeals (UC-2).
 - **After:** one record for this student in this sample.
 
+### Attendance: the happy case and the edge cases
+The happy case is the main flow above: the student is in the room, the phone hears the signal, and the name shows up on the screen within seconds. The edge cases, and what the system does about each:
+
+| Edge case | What happens |
+|---|---|
+| The student arrives after the sample closed | The lecturer can open another sample later in the lesson (up to 5). The report shows a percentage per student, so arriving late or leaving early shows up as a lower percentage |
+| The phone can't hear the signal (far seat, noise, a weak speaker) | The student retries while the sample is open. If it still fails, the lecturer marks the student by hand, or the student appeals afterwards (UC-2). Manual marks are labeled in the report |
+| The student denies the microphone permission | Nothing is sent, and the page explains how to allow it. The fallbacks are the same as above |
+| The sample closes while the phone is still listening | A valid code that arrives up to 4 seconds after closing still counts (FR-7) |
+| A recording of the signal is sent to a friend outside | It arrives too old: a code is valid for at most 8 seconds, and a replayed code is refused |
+| A friend in the room checks in for an absent student | They would need to sign in to the absent student's Google account. We assume students don't share accounts |
+| Someone guesses codes | After 5 wrong codes the student is locked out of that sample (FR-8) |
+| A student streams the sound live to a friend outside (a call) | Not blocked. The code would be fresh. The lecturer sees the live list on the screen and can compare it with the room. This is a known limit |
+| The number of names doesn't match the people in the room | The lecturer cancels the record (FR-10). Every check-in is tied to a signed-in account, so the lecturer knows exactly who checked in |
+
+## UC-2 Appeal attendance
+- **Actor:** student. **Before:** a sample of the lesson closed without a record for this student.
+- **Main flow:** the student opens their attendance, sees the missed sample, writes a short reason and sends the appeal. The lecturer sees it at the top of the lesson report and accepts it (the student is marked present) or rejects it, with an optional reply. The student sees the result.
+- **Other flows:** one appeal per sample; no appeal while the sample is still open.
+
 ## UC-7 Open an attendance sample
 - **Actor:** lecturer.
 - **Main flow:** enter a lesson number and open a sample (a new number starts a new lesson); project the sample screen; press start; the chime and the signal play; the list of names updates live; the sample closes when its time is up.
@@ -58,6 +78,15 @@ flowchart LR
 - The student writes a message, optionally anonymous, replies and reacts.
 - The lecturer creates a poll (anonymous or open). Everyone else votes once and can change the vote, and the results update live.
 
+## UC-5 Submit homework and appeal the grade
+- **Actor:** student. **Before:** the assignment is published.
+- **Main flow:** the student uploads one file. Until grades are published they can replace it. After the lecturer publishes, the student sees the grade and the feedback, and can appeal once with a reason.
+- **Other flows:** a submission after the due date is accepted and marked late; once the solution is published, submission closes.
+
+## UC-6 Watch a recording
+- **Actor:** student. **Before:** the lecturer published the recording.
+- **Main flow:** the student opens the recording and gets a player with chapters, the summary, the key points and the transcript. Tapping a chapter jumps to its time.
+
 ## UC-10 Recording
 - The lecturer uploads a file. Its status moves through uploaded, transcribing, summarizing and ready (or failed, with a retry).
 - The lecturer edits the draft and publishes it. Students watch it with chapters, the summary and the transcript.
@@ -66,3 +95,9 @@ flowchart LR
 - The lecturer can add grading notes and a reference solution, then starts the AI check.
 - For each submission the lecturer sees a suggested grade, a reason, feedback with deductions, a class note and a copy warning. They approve one or all.
 - The lecturer publishes the grades to everyone at once. A student can appeal once.
+- **Other flows:** Gemini is busy, so the client retries and then moves to the backup model; a submission whose review failed is picked up by the next run.
+
+## UC-12 Manage users, courses and sign-ups
+- **Actor:** admin.
+- **Main flow:** the admin imports the class list from CSV or XLSX (a Moodle participants export works as is), creates a course and enrolls the lecturer and the students. People who aren't listed send a sign-up request, and the admin approves it (choosing the role) or rejects it.
+- **Other flows:** rows without a valid email are skipped and listed by row number, and people who are already listed aren't added twice; nobody can ask to be an admin; the last admin can't be removed.

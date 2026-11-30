@@ -14,6 +14,14 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 | Lecturer (in their courses) | Edit course content; open attendance samples and mark attendance; manage assignments, exams and grades; upload recordings; create polls; pin messages and lock the chat |
 | Student (in their courses) | View content; check in; submit assignments; appeal grades and attendance; chat; vote |
 
+### Assumptions and constraints
+- Every student has a smartphone with a working microphone and a modern browser, and a Google account.
+- Students don't share Google accounts (see the [SoW](02_SoW.md)). This is what stops one student from checking in for another.
+- The classroom computer has a speaker (built in or external) that can reach the back of the room.
+- The server runs on one machine (the lecturer's computer), reachable over HTTPS through Tailscale Funnel. There is one SQLite file and no replication.
+- A class is up to about 100 students, and a lesson has at most 5 attendance samples.
+- AI features need a Gemini API key and an internet connection. Everything else, including transcription, works on the local machine.
+
 ## 3. Functional requirements
 
 **Accounts**
@@ -51,12 +59,14 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 - FR-24 Exams and quizzes, with grades entered by hand or imported from CSV or XLSX. Each assignment, exam and quiz can have a weight, up to 100% in total. The student sees a weighted grade so far, and the lecturer sees a class table and can export it.
 
 ## 4. Non-functional requirements
-- NFR-1 Usability: simple and phone first; checking in is one tap.
+- NFR-1 Usability: simple and phone first; checking in is one tap, and a student's name appears on the projected screen within about 10 seconds of the tap (up to 10 seconds of listening, then one request).
 - NFR-2 Security: codes are never stored; all permission checks are on the server; the session cookie is `Secure` over HTTPS.
 - NFR-3 Privacy: the phone sends only the decoded number, never audio; anonymous senders are removed before the data reaches the browser; the repository holds no real student data.
 - NFR-4 Reliability: if a summary fails, the transcript is kept and a retry runs only the summary; the lecturer can always mark attendance by hand.
 - NFR-5 Maintainability: routes only call services; all rules live in the services layer, which is tested with fakes.
 - NFR-6 Setup: `pip install -r requirements.txt`, settings in `.env`, `python run.py`.
+- NFR-7 Freshness: pages refresh by polling, so no sockets are needed. The projected sample screen asks the server every second, and the chat and poll results every 2.5 seconds.
+- NFR-8 Language: the whole interface is in Hebrew, right to left. Technical terms and code stay in English.
 
 ## 5. Data
 All tables are in `moodleplus/schema.sql`:
@@ -66,3 +76,16 @@ All tables are in `moodleplus/schema.sql`:
 - Chat and polls: `messages`, `message_reactions`, `message_reads`, `message_stars`, `chat_themes`, `polls`, `poll_options`, `poll_votes`
 - Recordings: `recordings`
 - Assignments and grades: `assignments`, `submissions`, `assignment_zeros`, `exams`, `exam_grades`
+
+## 6. Traceability
+How each feature in the brief maps to the requirements, the use cases and the tests.
+
+| Feature in the brief | Requirements | Use cases | Tests |
+|---|---|---|---|
+| 1. Attendance and a spreadsheet (main) | FR-4 to FR-12 | UC-1, UC-2, UC-7, UC-8 | `test_tokens.py`, `test_attendance.py`, `test_attendance_appeals.py`, and the sound check in a room |
+| 2. Comments and suggestions | FR-13 to FR-15, FR-3 | UC-3 | `test_chat.py`, `test_chat_personal.py`, `test_requests.py` |
+| 3. On-the-spot polls | FR-16 | UC-4, UC-9 | `test_polls.py` |
+| 4. Summary of a lesson recording | FR-17 to FR-19 | UC-6, UC-10 | `test_recordings.py`, and a real recording through Whisper and Gemini |
+| 5. AI review of homework with a class comparison | FR-20 to FR-23 | UC-5, UC-11 | `test_ai_grading.py`, `test_assignments.py`, and a real submission through Gemini |
+| Sign-in and access (supporting) | FR-1, FR-2 | UC-12 | `test_google_signin.py`, `test_signups.py`, `test_permissions.py` |
+| Gradebook (beyond the brief) | FR-24 | UC-5 | `test_gradebook.py` |
