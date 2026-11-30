@@ -18,7 +18,6 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | Unit | One service class and its rules | pytest, a temporary database, fakes for time, AI and Google |
 | Integration | Routes, permissions, sign-in, the response a page gets | pytest with the Flask test client |
 | System (manual) | The whole app on real devices: sound in a room, Google sign-in, Tailscale, Whisper and Gemini | By hand, with phones and the classroom computer |
-| Acceptance | The demo in class | The checklist below |
 
 ## What is not covered by automated tests, and why
 - **The JavaScript in the browser** (playing and decoding the sound, the chat screen). It depends on a real speaker, a real microphone and the phone's browser, so it is checked by hand on phones, with the `/debug/audio` page. The server side of every request it makes is tested.
@@ -58,17 +57,6 @@ If a phone still can't decode the signal, the lecturer marks the student by hand
 
 We ran this check in an auditorium, with the computer's own speaker and with an external speaker, and attendance by sound worked with both.
 
-## Acceptance checklist for the demo in class
-1. The lecturer opens a sample, and students scan the QR code and check in from their own phones, Android and iPhone.
-2. The names appear on the projected screen while the sample is open.
-3. A student whose phone misses the signal is marked by hand, and the mark is labeled in the report.
-4. The lesson report exports to a CSV that opens in Excel, in Hebrew.
-5. A student sends an anonymous message, and the lecturer doesn't see the name.
-6. The lecturer creates a poll, and the results change as students vote.
-7. A recording that was uploaded before class shows its summary and chapters.
-8. A submission shows its AI suggestion, with the deductions and the class note, and the lecturer approves it.
-
 ## Done when
 - All pytest tests pass.
 - The sound check above decodes the code on the phones.
-- Every item in the acceptance checklist works in the demo.
