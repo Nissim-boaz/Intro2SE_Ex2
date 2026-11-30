@@ -1,8 +1,32 @@
 """Simple data objects that the services return."""
+import re
 from dataclasses import dataclass
 
 ROLES = ("admin", "lecturer", "student")
 ROLE_LABELS = {"admin": "מנהל מערכת", "lecturer": "מרצה", "student": "סטודנט"}
+
+# Titles that can come before a name. Compared without quote marks, so ד"ר, ד״ר and דר' all match
+TITLES = {"דר", "דוקטור", "פרופ", "פרופסור", "מר", "גב", "גברת", "dr", "prof", "mr", "mrs", "ms"}
+
+
+def _is_title(word: str) -> bool:
+    return re.sub(r"[\"'.״׳]", "", word).lower() in TITLES
+
+
+def greeting_name(name: str) -> str:
+    """The name for "שלום, ...": the first name, or the title and the last name ("ד״ר לוי")."""
+    words = name.split()
+    if not words:
+        return ""
+    if _is_title(words[0]) and len(words) > 1:
+        return f"{words[0]} {words[-1]}"
+    return words[0]
+
+
+def name_initial(name: str) -> str:
+    """The letter for the avatar: the first letter of the name, skipping a title like ד״ר."""
+    words = [w for w in name.split() if not _is_title(w)] or name.split()
+    return words[0][:1] if words else ""
 
 
 @dataclass(frozen=True)

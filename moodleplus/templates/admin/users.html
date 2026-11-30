@@ -17,7 +17,7 @@
   <ul class="list list-scroll">
     {% for s in signups %}
     <li>
-      <span class="avatar" aria-hidden="true">{{ s.name[:1] }}</span>
+      <span class="avatar" aria-hidden="true">{{ s.name|initial }}</span>
       <div class="grow">
         <div class="title">{{ s.name }}</div>
         <div class="xsmall muted" dir="ltr" style="text-align:right">{{ s.email }}</div>
@@ -88,7 +88,7 @@
   <ul class="list list-scroll" id="users-list" data-keep-scroll>
     {% for u in users %}
     <li data-filter-item data-filter-tags="{{ u.role }}" data-filter-text="{{ u.name }} {{ u.email }} {{ u.role_label }}">
-      <span class="avatar" aria-hidden="true">{{ u.name[:1] }}</span>
+      <span class="avatar" aria-hidden="true">{{ u.name|initial }}</span>
       <div class="grow">
         <div class="title">{{ u.name }}</div>
         <div class="xsmall muted" dir="ltr" style="text-align:right">{{ u.email }}</div>

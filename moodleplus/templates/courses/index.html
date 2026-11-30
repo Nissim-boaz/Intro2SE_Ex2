@@ -4,7 +4,7 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>שלום, {{ user.name.split(' ')[0] }}</h1>
+    <h1>שלום, {{ user.name|greeting_name }}</h1>
     <p class="muted">{% if user.is_admin %}כל הקורסים במערכת{% else %}הקורסים שלך הסמסטר{% endif %}</p>
   </div>
   {% if user.is_admin %}<a class="btn" href="{{ url_for('admin.courses') }}">ניהול קורסים</a>{% endif %}

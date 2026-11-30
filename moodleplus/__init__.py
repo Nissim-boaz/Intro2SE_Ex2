@@ -126,6 +126,7 @@ def _register_filters(app: Flask) -> None:
     from .services.assignments import left_he, when_he
     from .services.gradebook import fmt_grade, tone
     from .services.llm import fmt_time
+    from .models import greeting_name, name_initial
 
     app.jinja_env.filters["clock"] = fmt_time
     app.jinja_env.filters["date_he"] = date_he
@@ -133,6 +134,8 @@ def _register_filters(app: Flask) -> None:
     app.jinja_env.filters["left_he"] = left_he
     app.jinja_env.filters["grade"] = fmt_grade
     app.jinja_env.filters["tone"] = tone
+    app.jinja_env.filters["initial"] = name_initial
+    app.jinja_env.filters["greeting_name"] = greeting_name
 
     @app.context_processor
     def inject_user():
