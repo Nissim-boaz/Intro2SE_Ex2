@@ -1,4 +1,4 @@
-"""אובייקטי נתונים פשוטים שהשירותים מחזירים."""
+"""Simple data objects that the services return."""
 from dataclasses import dataclass
 
 ROLES = ("admin", "lecturer", "student")
@@ -7,6 +7,8 @@ ROLE_LABELS = {"admin": "מנהל מערכת", "lecturer": "מרצה", "student"
 
 @dataclass(frozen=True)
 class User:
+    """A user of the site. `role` is the site-wide role: admin, lecturer or student."""
+
     id: int
     email: str
     name: str
@@ -22,6 +24,7 @@ class User:
 
     @property
     def role_label(self) -> str:
+        """The role's name in Hebrew, for display."""
         return ROLE_LABELS[self.role]
 
     @classmethod
@@ -31,6 +34,8 @@ class User:
 
 @dataclass(frozen=True)
 class Course:
+    """A course. `code` is the university course number (it can be empty)."""
+
     id: int
     code: str
     name: str

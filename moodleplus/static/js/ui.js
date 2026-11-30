@@ -2,6 +2,7 @@
 (function () {
   const Model = (window.Model = window.Model || {});
 
+  // A short message at the bottom of the screen that fades after a few seconds. kind "error" shows it in red.
   Model.toast = function (text, kind) {
     let box = document.querySelector(".toasts");
     if (!box) {
@@ -20,6 +21,8 @@
     setTimeout(() => t.remove(), 4000);
   };
 
+  // fetch() for our JSON API. `json` in the options sends it as a POST body.
+  // Returns the parsed answer; throws an Error with the server's message (and .status) when the call failed.
   Model.api = async function (url, options = {}) {
     const opts = { credentials: "same-origin", headers: {}, ...options };
     if (opts.json !== undefined) {
@@ -39,6 +42,7 @@
     return data;
   };
 
+  // Make text safe to put inside HTML.
   Model.escape = function (s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   };
@@ -84,6 +88,7 @@
   });
 
   // ---------- file pickers: show the chosen file name, with an ✕ to clear it before uploading ----------
+  // Wrap a file input in a nicer picker: a button, the chosen file's name, and an ✕ to clear it.
   function enhanceFileInput(input) {
     if (input.dataset.enhanced) return;
     input.dataset.enhanced = "1";
@@ -116,6 +121,7 @@
 
   // ---------- <form data-live-submit>: the button wakes up only when something changed ----------
   // compares the form to how it looked when the page loaded, so undoing an edit greys it out again
+  // The form's current values as one string, to compare with how it looked before.
   function snapshot(form) {
     return JSON.stringify([...new FormData(form)].map(([k, v]) => [k, v instanceof File ? v.name + ":" + v.size : v]));
   }
@@ -138,6 +144,8 @@
   // whole searchable text (so labels like "מרצה" in a dropdown don't match), and data-filter-tags are the funnel's tags
   const norm = (s) => (s || "").toLowerCase().replace(/[֑-ׇ]/g, "").replace(/\s+/g, " ").trim(); // drop niqqud
   const lists = new Map();
+  // The filter state of one list (shared by its search box and its funnel), created on first use.
+  // list.refresh() shows the items that match both the typed words and the funnel's tag.
   function filterList(selector) {
     const target = document.querySelector(selector);
     if (!target) return null;
@@ -337,9 +345,15 @@
     });
     requestAnimationFrame(() => tabbar.classList.add("ready")); // the glow slides only after the first paint
 
-    // touch: drag a finger along the bar and the glass pill follows it, like WhatsApp; lifting opens that tab
+    enableTabDrag(tabbar, all, show);
+  }
+
+  // Touch: drag a finger along the bar and the glass pill follows it, like WhatsApp; lifting opens that tab.
+  // all: every link in the bar, in order. show(id): switches to a tab.
+  function enableTabDrag(tabbar, all, show) {
     const glow = tabbar.querySelector(".tabbar-glow");
     let drag = null, swallowClick = false;
+    // Which tab is under x, and how far to move the pill so it sits under the finger (the bar is right to left).
     const slotAt = (x) => {
       const r = tabbar.getBoundingClientRect();
       const slot = (r.width - 10) / all.length;

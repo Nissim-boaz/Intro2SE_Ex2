@@ -17,18 +17,21 @@
   let closed = false;
   let firstRender = true;
 
+  // Seconds -> m:ss.
   function fmt(sec) {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return m + ":" + String(s).padStart(2, "0");
   }
 
+  // Show whether the sound is on, on the pill and the button.
   function setSound(on) {
     soundState.textContent = on ? "הצליל פועל" : "הצליל כבוי";
     soundState.className = "pill " + (on ? "pill-ok" : "pill-warn");
     soundToggle.textContent = on ? "השתק" : "הפעל צליל";
   }
 
+  // Start the sound (with the opening chime). If the browser blocks it, ask for another click.
   async function startSound({ chime = false } = {}) {
     try {
       await emitter.start();
@@ -57,6 +60,7 @@
     poll();
   });
 
+  // Update the live list of names: remove those no longer marked, add new ones at the top.
   function renderNames(list) {
     const ids = new Set(list.map((a) => a.id));
     shown.forEach((li, id) => { if (!ids.has(id)) { li.remove(); shown.delete(id); } });
@@ -73,6 +77,7 @@
     firstRender = false;
   }
 
+  // The sample closed: stop the sound and show the final count.
   function showClosed(n) {
     closed = true;
     emitter.stop();
@@ -83,6 +88,7 @@
     if (document.fullscreenElement) document.exitFullscreen?.();
   }
 
+  // Ask the server for the code, the timer and the names, and pass a new code to the emitter.
   async function poll() {
     clearTimeout(pollTimer);
     if (closed) return;

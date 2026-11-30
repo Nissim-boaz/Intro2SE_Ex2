@@ -1,4 +1,4 @@
-"""API של סקרים: יצירה (מרצה) והצבעה (סטודנט)."""
+"""Polls API: a lecturer creates a poll, course members vote."""
 from flask import Blueprint, jsonify, request
 
 from ..db import get_db
@@ -13,6 +13,7 @@ bp = Blueprint("polls", __name__, url_prefix="/api")
 @bp.post("/courses/<int:course_id>/polls")
 @login_required
 def create(course_id: int):
+    """Create a poll in the course chat. Body: question, options (a list) and anonymous (default true)."""
     EnrollmentService(get_db()).require_manager(course_id, current_user())
     body = request.get_json(silent=True) or {}
     options = body.get("options") or []
@@ -28,6 +29,7 @@ def create(course_id: int):
 @bp.post("/polls/<int:poll_id>/vote")
 @login_required
 def vote(poll_id: int):
+    """Vote for one option, and get back the updated results."""
     polls = PollService(get_db())
     poll = polls.get(poll_id)
     EnrollmentService(get_db()).require_member(poll["course_id"], current_user())

@@ -1,13 +1,15 @@
-"""אימות ID Token של Google בצד השרת."""
+"""Checking a Google ID token on the server."""
 from ..errors import Forbidden
 
 
 class GoogleTokenVerifier:
+    """Checks the ID token the Google sign-in button gives the browser."""
+
     def __init__(self, client_id: str):
         self.client_id = client_id
 
     def verify(self, credential: str) -> dict:
-        """מחזיר {email, name} אם הטוקן תקף. אחרת זורק Forbidden."""
+        """Return {email, name} if the token is valid. Otherwise raise Forbidden."""
         from google.auth.transport import requests as google_requests
         from google.oauth2 import id_token
 
@@ -15,8 +17,8 @@ class GoogleTokenVerifier:
             raise Forbidden("התחברות עם Google לא הוגדרה בשרת")
         from google.auth import exceptions
 
-        # verify_oauth2_token בודק את החתימה מול המפתחות של Google, ש-aud הוא ה-Client ID שלנו,
-        # שהטוקן לא פג ושהוא הונפק על ידי accounts.google.com
+        # verify_oauth2_token checks the signature against Google's keys, that aud is our Client ID,
+        # that the token hasn't expired, and that accounts.google.com issued it
         try:
             info = id_token.verify_oauth2_token(credential, google_requests.Request(), self.client_id)
         except exceptions.TransportError:

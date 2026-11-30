@@ -33,17 +33,17 @@ def test_invalid_role_and_email(db):
 def test_import_csv_sample_file(db):
     data = (DATA / "students.csv").read_bytes()
     result = StudentImporter(UserService(db)).import_file("students.csv", data)
-    # קובץ דוגמה עם 10 סטודנטים בדויים (הרשימה האמיתית לא נמצאת בריפו)
+    # a sample file with 10 fictional students (the real list isn't in the repo)
     assert result.created == 10
     assert all(u.role == "student" for u in result.users)
     assert UserService(db).find_by_email("yael.barak@example.com").name == "יעל ברק"
-    # ייבוא חוזר לא יוצר כפילויות
+    # importing again doesn't create duplicates
     again = StudentImporter(UserService(db)).import_file("students.csv", data)
     assert again.created == 0 and again.existing == 10
 
 
 def test_import_moodle_xlsx(db):
-    # ייצוא משתתפים מ-Moodle (שם פרטי, שם משפחה, מייל), עם אותם 10 סטודנטים בדויים
+    # a Moodle participants export (first name, last name, email), with the same 10 fictional students
     data = (DATA / "courseid_130158_participants (1).xlsx").read_bytes()
     result = StudentImporter(UserService(db)).import_file("participants.xlsx", data)
     assert result.created == 10
@@ -70,7 +70,7 @@ def test_last_admin_cannot_be_demoted_or_deleted(db):
         users.update(admin.id, "מנהל", "student")
     with pytest.raises(ValidationError):
         users.delete(admin.id)
-    # כשיש מנהל נוסף, מותר
+    # with another admin, it's allowed
     users.create("boss2@test.ac.il", "מנהל 2", "admin")
     assert users.update(admin.id, "מנהל", "lecturer").role == "lecturer"
 
@@ -93,7 +93,7 @@ def test_legacy_db_file_is_moved_to_the_new_name(tmp_path):
     assert move_legacy_db(str(new))
     assert new.read_bytes() == b"data" and (tmp_path / "moodleplus.db-wal").read_bytes() == b"wal"
     assert not old.exists()
-    assert not move_legacy_db(str(new))  # אין מה להעביר בפעם השנייה
+    assert not move_legacy_db(str(new))  # nothing to move the second time
 
 
 def test_role_change_applies_to_existing_courses(db):
@@ -111,7 +111,7 @@ def test_role_change_applies_to_existing_courses(db):
     assert enrollments.role_in(course.id, u) == "lecturer"
     assert enrollments.can_manage(course.id, u)
 
-    # DB ישן שבו התפקיד בקורס נשאר מאחור מתיישר בהפעלה הבאה
+    # an old DB where the course role fell behind is fixed on the next start
     db.execute("UPDATE enrollments SET role = 'student' WHERE user_id = ?", (u.id,))
     init_schema(db)
     assert enrollments.role_in(course.id, u) == "lecturer"

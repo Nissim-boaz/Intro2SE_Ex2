@@ -1,4 +1,4 @@
-"""המשתמש המחובר והרשאות לפי תפקיד."""
+"""The signed-in user, and permission checks by role."""
 from functools import wraps
 
 from flask import abort, current_app, g, redirect, request, session, url_for
@@ -10,25 +10,28 @@ from .services.users import UserService
 
 
 def load_current_user() -> None:
+    """Runs before every request: puts the signed-in user (or None) in g.user."""
     g.user = None
     user_id = session.get("user_id")
-    # מי שנכנס בלי אימות (MOCK_AUTH) לא נשאר מחובר אחרי שמכבים את המצב: אחרת היה עוקף את Google
+    # Someone who signed in with no authentication (MOCK_AUTH) is signed out once mock mode is off.
+    # Otherwise they would skip Google
     if user_id and session.get("via") != "google" and not current_app.config.get("MOCK_AUTH"):
         session.clear()
         return
     if user_id:
         try:
             g.user = UserService(get_db()).get(user_id)
-        except NotFound:
+        except NotFound:  # the user was deleted
             session.clear()
 
 
 def current_user() -> User | None:
+    """The signed-in user, or None."""
     return g.get("user")
 
 
 def login_user(user: User, via: str) -> None:
-    """via: google (ID token שנבדק) או mock (מצב פיתוח, בלי אימות)."""
+    """Start a session. via: "google" (a checked ID token) or "mock" (development mode, no authentication)."""
     session.clear()
     session["user_id"] = user.id
     session["via"] = via
@@ -36,6 +39,8 @@ def login_user(user: User, via: str) -> None:
 
 
 def login_required(view):
+    """Decorator: a page sends a signed-out visitor to sign in and then back; an API call gets 401."""
+
     @wraps(view)
     def wrapper(*args, **kwargs):
         if current_user() is None:
@@ -48,6 +53,8 @@ def login_required(view):
 
 
 def role_required(*roles: str):
+    """Decorator: only users with one of these site roles get in (others get 403)."""
+
     def decorator(view):
         @wraps(view)
         @login_required

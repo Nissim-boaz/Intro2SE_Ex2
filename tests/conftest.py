@@ -17,7 +17,7 @@ def db(tmp_path):
 
 @pytest.fixture
 def people(db):
-    """אדמין, מרצה, שני סטודנטים וקורס שבו כולם משויכים."""
+    """An admin, a lecturer, two students, and a course they are all enrolled in."""
     users = UserService(db)
     admin = users.create("admin@test.ac.il", "אדמין", "admin")
     lecturer = users.create("lect@test.ac.il", "ד״ר מרצה", "lecturer")

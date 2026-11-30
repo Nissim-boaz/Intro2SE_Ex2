@@ -24,10 +24,12 @@
 
   const panel = () => wrap.firstElementChild;
 
+  // Show one step of the panel: listening, sending or failed.
   function show(step) {
     panel().querySelectorAll("[data-step]").forEach((el) => (el.hidden = el.dataset.step !== step));
   }
 
+  // Stop and show why the check-in failed.
   function fail(text) {
     busy = false;
     clearInterval(countdown);
@@ -35,6 +37,7 @@
     show("failed");
   }
 
+  // Reload the panel from the server (unless the student is in the middle of checking in).
   async function refresh() {
     if (busy || document.hidden) return;
     try {
@@ -49,6 +52,7 @@
     } catch (_) {}
   }
 
+  // Send the decoded code. On success the panel shows "you're checked in".
   async function submit(code) {
     clearInterval(countdown);
     show("sending");
@@ -65,6 +69,7 @@
     }
   }
 
+  // Listen for the code for up to 10 seconds, with a countdown and a level bar.
   async function listen() {
     if (busy) return;
     busy = true;

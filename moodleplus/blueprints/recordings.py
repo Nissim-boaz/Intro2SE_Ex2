@@ -1,4 +1,4 @@
-"""הקלטות: העלאה (מרצה), צפייה עם סיכום ופרקים (חברי הקורס)."""
+"""Recordings: upload (lecturer), and watching with a summary and chapters (course members)."""
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from ..db import get_db
@@ -17,18 +17,21 @@ def _service() -> RecordingService:
 
 
 def _enqueue(recording_id: int) -> None:
+    """Queue the recording for transcription and summary (there is no runner in tests)."""
     runner = current_app.extensions.get("recording_runner")
     if runner:
         runner.enqueue(recording_id)
 
 
 def _back(course_id: int):
+    """Back to the recordings tab of the course page."""
     return redirect(url_for("courses.show", course_id=course_id) + "#recordings")
 
 
 @bp.post("/courses/<int:course_id>/recordings")
 @login_required
 def upload(course_id: int):
+    """Save the uploaded file as a draft and queue it for processing."""
     EnrollmentService(get_db()).require_manager(course_id, current_user())
     file = request.files.get("file")
     rec = _service().create(
@@ -41,7 +44,8 @@ def upload(course_id: int):
 
 
 def _visible(recording_id: int):
-    """ההקלטה אם הצופה רשאי לראות אותה: חבר בקורס, וטיוטה רק למרצה ולמנהל."""
+    """The recording, if the viewer may see it: a course member, and a draft only for the lecturer and the admin.
+    Returns (service, recording, can_manage)."""
     service = _service()
     rec = service.get(recording_id)
     role = EnrollmentService(get_db()).require_member(rec.course_id, current_user())
@@ -50,6 +54,7 @@ def _visible(recording_id: int):
 
 
 def _managed(recording_id: int):
+    """The service and the recording, after checking the user manages its course."""
     service = _service()
     rec = service.get(recording_id)
     EnrollmentService(get_db()).require_manager(rec.course_id, current_user())
@@ -57,14 +62,15 @@ def _managed(recording_id: int):
 
 
 def _owns_feedback(rec) -> bool:
-    """המשוב האישי שייך רק למרצה שהעלה את ההקלטה (ראה RecordingService.feedback_owner_ok)."""
+    """The personal teaching feedback belongs only to the lecturer who uploaded the recording
+    (see RecordingService.feedback_owner_ok)."""
     return RecordingService.feedback_owner_ok(rec, current_user(), EnrollmentService(get_db()))
 
 
 @bp.get("/recordings/<int:recording_id>")
 @login_required
 def show(recording_id: int):
-    """עמוד ההקלטה: נגן, ראשי פרקים, סיכום ותמלול. בעמוד הקורס יש רק כרטיס שמוביל לכאן."""
+    """The recording page: player, chapters, summary and transcript. The course page only has a card that leads here."""
     _, rec, can_manage = _visible(recording_id)
     return render_template(
         "recordings/show.html",
@@ -80,6 +86,7 @@ def show(recording_id: int):
 @bp.post("/recordings/<int:recording_id>/feedback")
 @login_required
 def request_feedback(recording_id: int):
+    """Ask Gemini for feedback on the lesson (only the uploader)."""
     service = _service()
     rec = service.get(recording_id)
     if not _owns_feedback(rec):
@@ -87,7 +94,7 @@ def request_feedback(recording_id: int):
     already_pending = rec.feedback_status == "pending"
     job = service.request_feedback(recording_id)
     runner = current_app.extensions.get("recording_runner")
-    if runner and not already_pending:  # לחיצה כפולה לא שולחת בקשה שנייה ל-Gemini
+    if runner and not already_pending:  # a double click doesn't send a second request to Gemini
         runner.enqueue_feedback(recording_id, job)
     return redirect(url_for("recordings.show", recording_id=recording_id) + "#feedback")
 
@@ -106,6 +113,7 @@ def cancel_feedback(recording_id: int):
 @bp.get("/api/recordings/<int:recording_id>/feedback-status")
 @login_required
 def feedback_status(recording_id: int):
+    """The page polls here while the feedback is being written."""
     rec = _service().get(recording_id)
     if not _owns_feedback(rec):
         raise Forbidden("רק המרצה שהעלה את ההקלטה רואה את המשוב")
@@ -115,6 +123,7 @@ def feedback_status(recording_id: int):
 @bp.post("/recordings/<int:recording_id>/edit")
 @login_required
 def edit(recording_id: int):
+    """Save the lecturer's edits: title, summary, key points, chapters and the transcript lines."""
     service, rec = _managed(recording_id)
     form = request.form
     service.update_details(
@@ -133,6 +142,7 @@ def edit(recording_id: int):
 @bp.post("/recordings/<int:recording_id>/publish")
 @login_required
 def publish(recording_id: int):
+    """Publish the recording to students, or turn it back into a draft."""
     service, rec = _managed(recording_id)
     published = request.form.get("published") == "1"
     service.set_published(recording_id, published)
@@ -143,14 +153,16 @@ def publish(recording_id: int):
 @bp.get("/recordings/<int:recording_id>/media")
 @login_required
 def media(recording_id: int):
+    """The audio or video file itself, for the player."""
     service, rec, _ = _visible(recording_id)
-    # conditional=True מאפשר Range requests, כדי שהנגן יוכל לקפוץ לפרק
+    # conditional=True allows Range requests, so the player can jump to a chapter
     return send_file(service.files.path(rec.file_path), mimetype=rec.mime, conditional=True)
 
 
 @bp.get("/api/recordings/<int:recording_id>/status")
 @login_required
 def status(recording_id: int):
+    """The page polls here while the recording is being transcribed and summarized."""
     _, rec, _ = _visible(recording_id)
     return jsonify(ok=True, status=rec.status, label=rec.status_label)
 
@@ -158,9 +170,8 @@ def status(recording_id: int):
 @bp.post("/recordings/<int:recording_id>/retry")
 @login_required
 def retry(recording_id: int):
-    service = _service()
-    rec = service.get(recording_id)
-    EnrollmentService(get_db()).require_manager(rec.course_id, current_user())
+    """Process a recording again after it failed."""
+    service, _ = _managed(recording_id)
     service.retry(recording_id)
     _enqueue(recording_id)
     return redirect(url_for("recordings.show", recording_id=recording_id))
@@ -169,9 +180,7 @@ def retry(recording_id: int):
 @bp.post("/recordings/<int:recording_id>/delete")
 @login_required
 def delete(recording_id: int):
-    service = _service()
-    rec = service.get(recording_id)
-    EnrollmentService(get_db()).require_manager(rec.course_id, current_user())
+    service, rec = _managed(recording_id)
     service.delete(recording_id)
     flash("ההקלטה נמחקה", "success")
     return _back(rec.course_id)

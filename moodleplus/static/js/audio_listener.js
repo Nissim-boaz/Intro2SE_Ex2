@@ -25,6 +25,7 @@ class AudioTokenListener {
     this._reset();
   }
 
+  // Forget everything from an earlier listen.
   _reset() {
     this.history = [];          // [{t, levels}] for the last ~1.5s
     this.syncOn = null;         // time the current sync tone started
@@ -37,10 +38,12 @@ class AudioTokenListener {
 
   get running() { return !!this.ctx; }
 
+  // Open the microphone and start reading the spectrum every 12 ms, until a code is found or the time runs out.
   async start() {
     this._reset();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return this._fail("unsupported");
     try {
+      // the phone's voice processing would filter out the high tones, so it is all turned off
       this.stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
@@ -49,8 +52,17 @@ class AudioTokenListener {
     }
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     await this.ctx.resume();
+    // below 40 kHz the microphone can't hear 19.5 kHz (it can hear up to half the sample rate)
     if (this.ctx.sampleRate < 40000) return this._fail("low_rate");
+    this._setupAnalyser();
 
+    this.lastLevelAt = 0;
+    this.timer = setInterval(() => this._tick(), 12);
+    if (this.timeoutMs) this.timeout = setTimeout(() => this._fail("timeout"), this.timeoutMs);
+  }
+
+  // Connect the microphone to an FFT, and work out which FFT bin each tone falls in.
+  _setupAnalyser() {
     const src = this.ctx.createMediaStreamSource(this.stream);
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 2048;
@@ -64,12 +76,9 @@ class AudioTokenListener {
     this.noiseRange = [Math.round(16000 / binHz), Math.round(20500 / binHz)];
     // the FFT window looks back fftSize samples; its centre is half of that ago
     this.lagMs = (this.analyser.fftSize / this.ctx.sampleRate) * 1000 / 2;
-
-    this.lastLevelAt = 0;
-    this.timer = setInterval(() => this._tick(), 12);
-    if (this.timeoutMs) this.timeout = setTimeout(() => this._fail("timeout"), this.timeoutMs);
   }
 
+  // Release the microphone.
   stop() {
     clearInterval(this.timer);
     clearTimeout(this.timeout);
@@ -78,6 +87,7 @@ class AudioTokenListener {
     this.stream = this.ctx = null;
   }
 
+  // Stop and report why, once.
   _fail(reason) {
     if (this.done) return;
     this.done = true;
@@ -85,6 +95,11 @@ class AudioTokenListener {
     this.onFail(reason);
   }
 
+  // One reading of the spectrum:
+  //   noise floor = the median level of the 16-20.5 kHz band
+  //   level of each tone (sync + 8 data) = its loudest of 3 neighbouring bins, above the floor
+  //   the loudest tone, if it is thresholdDb above the floor, is this moment's symbol (-1 = sync)
+  //   keep ~1.5 s of history, follow the sync tone, and decode a frame once its slots have passed
   _tick() {
     if (!this.analyser || this.done) return;
     const s = this.spectrum;
@@ -113,6 +128,7 @@ class AudioTokenListener {
     }
   }
 
+  // When a sync tone that lasted long enough ends, the data slots start SYNC_MS after it began.
   _trackSync(isSync, t) {
     if (isSync && !this.inSync) { this.inSync = true; this.syncOn = t; }
     if (!isSync && this.inSync) {
@@ -124,30 +140,17 @@ class AudioTokenListener {
     }
   }
 
+  // Once all 5 slots of a frame have passed: read them, check the parity, and report the code
+  // after it was read the same `confirmations` times in a row.
   _maybeDecode(t) {
     const P = this.P;
     const T = this.pendingFrame;
     if (T === null || t < T + P.SYMBOLS_PER_FRAME * P.SYMBOL_MS + 10) return;
     this.pendingFrame = null;
 
-    const symbols = [];
-    for (let i = 0; i < P.SYMBOLS_PER_FRAME; i++) {
-      const a = T + (i + 0.2) * P.SYMBOL_MS;
-      const b = T + (i + 0.8) * P.SYMBOL_MS;
-      const acc = new Array(8).fill(0);
-      let n = 0;
-      for (const h of this.history) {
-        if (h.t < a || h.t > b) continue;
-        for (let k = 0; k < 8; k++) acc[k] += Math.max(0, h.levels[k + 1]);
-        n++;
-      }
-      if (!n) return;
-      let best = 0;
-      for (let k = 1; k < 8; k++) if (acc[k] > acc[best]) best = k;
-      symbols.push(best);
-    }
-    const code = P.decodeSymbols(symbols);
-    if (code === null) return;
+    const symbols = this._readSymbols(T);
+    const code = symbols && P.decodeSymbols(symbols);
+    if (code === null || code === undefined) return;
 
     this.streak = code === this.lastCandidate ? this.streak + 1 : 1;
     this.lastCandidate = code;
@@ -159,6 +162,30 @@ class AudioTokenListener {
       this.stop();
     }
     this.onCode(code);
+  }
+
+  // The 5 symbols of the frame whose slots start at T, or null if the history has a gap.
+  // For each slot, add up each data tone's level over the middle 60% of the slot (the edges may still
+  // hold the previous tone or its echo), and take the tone with the most energy.
+  _readSymbols(T) {
+    const P = this.P;
+    const symbols = [];
+    for (let i = 0; i < P.SYMBOLS_PER_FRAME; i++) {
+      const a = T + (i + 0.2) * P.SYMBOL_MS;
+      const b = T + (i + 0.8) * P.SYMBOL_MS;
+      const acc = new Array(8).fill(0);
+      let n = 0;
+      for (const h of this.history) {
+        if (h.t < a || h.t > b) continue;
+        for (let k = 0; k < 8; k++) acc[k] += Math.max(0, h.levels[k + 1]);
+        n++;
+      }
+      if (!n) return null;
+      let best = 0;
+      for (let k = 1; k < 8; k++) if (acc[k] > acc[best]) best = k;
+      symbols.push(best);
+    }
+    return symbols;
   }
 }
 window.AudioTokenListener = AudioTokenListener;

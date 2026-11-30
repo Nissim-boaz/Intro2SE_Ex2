@@ -1,4 +1,4 @@
-"""ניהול משתמשים וייבוא סטודנטים מקובץ."""
+"""Managing users, and importing students from a file."""
 import csv
 import io
 import re
@@ -12,20 +12,25 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 class UserService:
+    """Users: create, update, delete, and keep the main admin in place."""
+
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
     def get(self, user_id: int) -> User:
+        """The user, or NotFound."""
         row = self.db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         if row is None:
             raise NotFound("המשתמש לא נמצא")
         return User.from_row(row)
 
     def find_by_email(self, email: str) -> User | None:
+        """The user with this email, or None."""
         row = self.db.execute("SELECT * FROM users WHERE email = ?", (email.strip(),)).fetchone()
         return User.from_row(row) if row else None
 
     def list(self, role: str | None = None) -> list[User]:
+        """All users (by role, then name), or only one role."""
         if role:
             rows = self.db.execute("SELECT * FROM users WHERE role = ? ORDER BY name", (role,))
         else:
@@ -33,6 +38,7 @@ class UserService:
         return [User.from_row(r) for r in rows]
 
     def create(self, email: str, name: str, role: str) -> User:
+        """Create a user after checking the email, the name and the role. Emails are stored in lower case."""
         email, name = email.strip().lower(), name.strip()
         if not EMAIL_RE.match(email):
             raise ValidationError("כתובת המייל לא תקינה")
@@ -49,7 +55,9 @@ class UserService:
         return self.get(cur.lastrowid)
 
     def update(self, user_id: int, name: str, role: str, email: str | None = None) -> User:
-        """email=None משאיר את המייל. שינוי מייל שומר על אותו חשבון, כך שהקורסים, הציונים והנוכחות נשארים."""
+        """Change name and role, and the email if given (email=None keeps it).
+        Changing the email keeps the same account, so courses, grades and attendance stay.
+        """
         if role not in ROLES:
             raise ValidationError("תפקיד לא מוכר")
         if not name.strip():
@@ -68,38 +76,40 @@ class UserService:
                     raise ValidationError("המייל הזה כבר שייך למשתמש אחר")
                 self.db.execute("UPDATE users SET email = ? WHERE id = ?", (email, user_id))
         self.db.execute("UPDATE users SET name = ?, role = ? WHERE id = ?", (name.strip(), role, user_id))
-        # התפקיד בקורסים נגזר מהתפקיד של המשתמש: מי שהפך למרצה הוא מרצה בכל הקורסים שלו, וכן להפך.
-        # מנהל מערכת רואה הכל בכל מקרה, אז השיוכים שלו נשארים כמו שהם (ויחזרו לפעול אם יורד מהתפקיד)
+        # The course role follows the user's role: someone who became a lecturer is a lecturer in all their courses,
+        # and the other way round. An admin sees everything anyway, so their enrollments stay as they are
+        # (and work again if they stop being admin)
         if role in ("lecturer", "student"):
             self.db.execute("UPDATE enrollments SET role = ? WHERE user_id = ?", (role, user_id))
         self.db.commit()
         return self.get(user_id)
 
     def delete(self, user_id: int) -> None:
+        """Delete a user. The last admin can't be deleted."""
         if self.get(user_id).is_admin:
             self._keep_one_admin()
         self.db.execute("DELETE FROM users WHERE id = ?", (user_id,))
         self.db.commit()
 
     def _keep_one_admin(self) -> None:
-        """בלי מנהל מערכת אף אחד לא יכול לנהל את האתר, אז תמיד נשאר לפחות אחד."""
+        """Without an admin nobody can manage the site, so at least one always stays."""
         admins = self.db.execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
         if admins <= 1:
             raise ValidationError("זה מנהל המערכת היחיד. כדי לשנות אותו, קודם הפוך משתמש אחר למנהל")
 
     def ensure(self, email: str, name: str, role: str) -> User:
-        """מחזיר משתמש קיים או יוצר חדש. משמש ל-seed."""
+        """Return the existing user or create one. Used by seed."""
         return self.find_by_email(email) or self.create(email, name, role)
 
-    # המייל של מנהל המערכת לפני שהתחלנו לזכור אותו ב-app_settings (ברירת המחדל של ההגדרות)
+    # The admin's email before we started remembering it in app_settings (the settings' default)
     LEGACY_ADMIN_EMAIL = "admin@example.com"
 
     def ensure_admin(self, email: str, name: str = "מנהל המערכת") -> User:
-        """המייל שבהגדרות תמיד מנהל מערכת, גם אם מישהו שינה לו את התפקיד בטעות.
+        """The email in the settings is always an admin, even if someone changed its role by mistake.
 
-        כש-ADMIN_EMAIL משתנה, מנהל המערכת הקודם עובר לכתובת החדשה ולא נוצר מנהל נוסף:
-        אם הכתובת החדשה עוד לא קיימת, פשוט משנים לו את המייל (אותו חשבון, אותם נתונים).
-        אם היא כבר שייכת למשתמש אחר, הנתונים של המנהל הקודם עוברים אליו, והחשבון הקודם נמחק.
+        When ADMIN_EMAIL changes, the previous admin moves to the new address and no second admin is created:
+        - the new address doesn't exist yet: just change the admin's email (same account, same data);
+        - it already belongs to another user: the old admin's data moves to that user, and the old account is deleted.
         """
         email = email.strip().lower()
         previous = self._setting("admin_email") or self.LEGACY_ADMIN_EMAIL
@@ -120,10 +130,11 @@ class UserService:
         return self.get(user.id)
 
     def merge(self, from_id: int, into_id: int) -> None:
-        """מעביר את כל מה ששייך למשתמש from_id אל into_id, ומוחק את from_id.
+        """Move everything that belongs to user from_id to into_id, then delete from_id.
 
-        כל עמודה בכל טבלה שמצביעה על users מתעדכנת. כשאותה שורה כבר קיימת אצל into_id
-        (למשל שניהם הגיבו לאותה הודעה), נשארת השורה של into_id."""
+        Every column in every table that points to users is updated. When the same row already exists for into_id
+        (for example, both reacted to the same message), into_id's row is kept.
+        """
         tables = [r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
         for table in tables:
             for fk in self.db.execute(f"PRAGMA foreign_key_list({table})").fetchall():
@@ -131,22 +142,27 @@ class UserService:
                     continue
                 col = fk[3]
                 self.db.execute(f"UPDATE OR IGNORE {table} SET {col} = ? WHERE {col} = ?", (into_id, from_id))
-        self.db.execute("DELETE FROM users WHERE id = ?", (from_id,))  # מה שלא עבר (כפילויות) נמחק ב-CASCADE
+        self.db.execute("DELETE FROM users WHERE id = ?", (from_id,))  # what didn't move (duplicates) is deleted by CASCADE
 
     def main_admin_email(self) -> str:
+        """The email of the main admin (the one from ADMIN_EMAIL)."""
         return self._setting("admin_email") or ""
 
     def _setting(self, key: str) -> str | None:
+        """Read a value from app_settings."""
         row = self.db.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None
 
     def _set_setting(self, key: str, value: str) -> None:
+        """Write a value to app_settings."""
         self.db.execute("INSERT INTO app_settings (key, value) VALUES (?, ?) "
                         "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, value))
 
 
 @dataclass(frozen=True)
 class ImportResult:
+    """What an import did: new users, users that already existed, skipped rows, and all the users found."""
+
     created: int
     existing: int
     skipped: list[str]
@@ -154,9 +170,9 @@ class ImportResult:
 
 
 class StudentImporter:
-    """קורא CSV או XLSX עם עמודות שם ומייל ויוצר סטודנטים.
+    """Reads a CSV or XLSX with name and email columns and creates students.
 
-    עמודות נתמכות: name/שם, או first name + last name, ו-email/mail/דוא״ל.
+    Supported columns: name/שם, or first name + last name, and email/mail/דוא״ל.
     """
 
     NAME_KEYS = ("name", "full name", "שם", "שם מלא")
@@ -168,6 +184,7 @@ class StudentImporter:
         self.users = users
 
     def read_rows(self, filename: str, data: bytes) -> list[dict]:
+        """The file's rows as dicts, with lower-case column names."""
         if filename.lower().endswith(".xlsx"):
             return self._read_xlsx(data)
         if filename.lower().endswith(".csv"):
@@ -175,6 +192,9 @@ class StudentImporter:
         raise ValidationError("אפשר להעלות רק קובץ CSV או XLSX")
 
     def import_file(self, filename: str, data: bytes) -> ImportResult:
+        """Create a student for each row with a valid email that isn't a user yet.
+        Row numbers in the skipped list start at 2, like in Excel (row 1 is the header).
+        """
         created = existing = 0
         skipped: list[str] = []
         users: list[User] = []
@@ -195,15 +215,18 @@ class StudentImporter:
     # --- helpers ---
     @staticmethod
     def _norm(key) -> str:
+        """A column name in lower case, without spaces around it or a BOM."""
         return str(key or "").strip().lower().lstrip("﻿")
 
     def _pick(self, row: dict, keys) -> str:
+        """The first non-empty value among these column names."""
         for k in keys:
             if row.get(k):
                 return str(row[k]).strip()
         return ""
 
     def _extract(self, row: dict) -> tuple[str, str]:
+        """(name, email) of a row. The name is either one column or first + last."""
         email = self._pick(row, self.EMAIL_KEYS).lower()
         name = self._pick(row, self.NAME_KEYS)
         if not name:
@@ -211,11 +234,13 @@ class StudentImporter:
         return name, email
 
     def _read_csv(self, data: bytes) -> list[dict]:
+        """Read a CSV (utf-8-sig removes the BOM that Excel adds)."""
         text = data.decode("utf-8-sig", errors="replace")
         reader = csv.DictReader(io.StringIO(text))
         return [{self._norm(k): v for k, v in r.items()} for r in reader]
 
     def _read_xlsx(self, data: bytes) -> list[dict]:
+        """Read the first sheet of an XLSX. The first row is the header; empty rows are skipped."""
         import openpyxl
 
         ws = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True).active

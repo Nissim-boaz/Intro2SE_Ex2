@@ -1,4 +1,4 @@
-"""צ׳אט הקורס: הודעות, תגובה עם ציטוט, אנונימיות ו-reactions."""
+"""The course chat: messages, replies with a quote, anonymity and reactions."""
 import sqlite3
 import time
 
@@ -8,12 +8,13 @@ from ..models import User
 ANONYMOUS_NAME = "אנונימי"
 DELETED_TEXT = "ההודעה נמחקה"
 LOCKED_TEXT = "הצ׳אט מושתק. כרגע רק המרצה יכול לשלוח הודעות"
-# ברירת המחדל לשורת התגובות, לפני שלמשתמש יש היסטוריה. אפשר להגיב גם בכל אימוג׳י אחר
+# The default reaction row, before the user has a history. Any other emoji can be used too
 REACTIONS = ("👍", "❤️", "😂", "👎", "😢", "🙏")
+MAX_LENGTH = 2000
 
 
 def is_single_emoji(value: str) -> bool:
-    """אימוג׳י אחד בלבד: גם מורכב (גוון עור, דגל, משפחה עם ZWJ, מקש 1️⃣), אבל לא טקסט רגיל."""
+    """Exactly one emoji: also a compound one (skin tone, flag, a ZWJ family, keycap 1️⃣), but not normal text."""
     import unicodedata
 
     if not value or len(value) > 16 or any(ch.isspace() for ch in value):
@@ -24,31 +25,31 @@ def is_single_emoji(value: str) -> bool:
         cat = unicodedata.category(ch)
         if cat == "So":
             has_symbol = True
-        elif cat in ("Sk", "Mn", "Me", "Cf"):   # גוון עור, FE0F, מקש, ZWJ
+        elif cat in ("Sk", "Mn", "Me", "Cf"):   # skin tone, FE0F, keycap, ZWJ
             continue
         elif keycap and ch in "0123456789#*":
             has_symbol = True
         else:
-            return False                         # אותיות, ספרות, פיסוק
-    # לכל היותר אימוג׳י "בסיסי" אחד, חוץ מצירופי ZWJ ודגלים (שני Regional Indicators)
+            return False                         # letters, digits, punctuation
+    # At most one "base" emoji, except ZWJ sequences and flags (two Regional Indicators)
     base = [ch for ch in value if unicodedata.category(ch) == "So"]
     regional = all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in base) and len(base) == 2
     if len(base) > 1 and "‍" not in value and not regional:
         return False
     return has_symbol
-MAX_LENGTH = 2000
 
 
 def touch_message(db: sqlite3.Connection, message_id: int) -> None:
-    """מסמן שההודעה השתנתה, כדי שה-polling של כולם יקבל אותה שוב."""
+    """Mark the message as changed, so everyone's next poll gets it again."""
     db.execute("UPDATE messages SET updated_at = ? WHERE id = ?", (time.time(), message_id))
 
 
 class SenderMask:
-    """מחליט מה צופה מסוים רואה כשולח. רק אדמין רואה מי שלח הודעה אנונימית."""
+    """Decides what a given viewer sees as the sender. Only an admin sees who sent an anonymous message."""
 
     @staticmethod
     def name_for(viewer: User, sender_id: int, sender_name: str, anonymous: bool) -> str:
+        """The sender's name, "אנונימי", or (for an admin) "אנונימי (name)"."""
         if not anonymous:
             return sender_name
         if viewer.is_admin:
@@ -57,15 +58,19 @@ class SenderMask:
 
     @staticmethod
     def reveals_identity(viewer: User, anonymous: bool) -> bool:
+        """May this viewer know who sent the message?"""
         return viewer.is_admin or not anonymous
 
 
 class ChatService:
+    """Sending, listing, searching, pinning, starring, muting and deleting chat messages."""
+
     def __init__(self, db: sqlite3.Connection, poll_reader=None):
         self.db = db
-        self.poll_reader = poll_reader  # PollService, כדי לצרף סקרים להודעות
+        self.poll_reader = poll_reader  # PollService, to attach polls to messages
 
     def get_row(self, message_id: int):
+        """The message's row, or NotFound."""
         row = self.db.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
         if row is None:
             raise NotFound("ההודעה לא נמצאה")
@@ -73,6 +78,7 @@ class ChatService:
 
     def send(self, course_id: int, sender: User, body: str, reply_to_id: int | None = None,
              anonymous: bool = False, poll_id: int | None = None) -> int:
+        """Send a message (or post a poll). A student can't send while the chat is muted. Returns the new id."""
         if sender.role == "student" and self.is_locked(course_id):
             raise Forbidden(LOCKED_TEXT)
         body = (body or "").strip()
@@ -95,27 +101,12 @@ class ChatService:
 
     def list_messages(self, course_id: int, viewer: User, since: float | None = None, limit: int = 300,
                       from_id: int | None = None) -> list[dict]:
-        """הודעות כפי שהצופה רשאי לראות אותן. זהות השולח לא יוצאת מכאן אם אסור.
+        """Messages as the viewer may see them. The sender's identity doesn't leave here if it isn't allowed.
 
-        ברירת המחדל: ההודעות האחרונות. since: רק מה שהשתנה (polling).
-        from_id: כל ההודעות מהודעה מסוימת והלאה, כדי לקפוץ לתוצאת חיפוש ישנה.
+        Default: the latest messages. since: only what changed (polling).
+        from_id: all messages from a given one on, to jump to an old search result.
         """
-        sql = (
-            "SELECT m.*, u.name AS sender_name, u.role AS sender_role FROM messages m "
-            "JOIN users u ON u.id = m.sender_id WHERE m.course_id = ?"
-        )
-        args: list = [course_id]
-        if since:
-            sql += " AND m.updated_at > ?"
-            args.append(since)
-        if from_id is not None:
-            sql += " AND m.id >= ? ORDER BY m.id ASC LIMIT ?"
-            args += [from_id, limit]
-            rows = self.db.execute(sql, args).fetchall()
-        else:
-            sql += " ORDER BY m.id DESC LIMIT ?"
-            args.append(limit)
-            rows = list(reversed(self.db.execute(sql, args).fetchall()))
+        rows = self._fetch(course_id, since, limit, from_id)
         if not rows:
             return []
         ids = [r["id"] for r in rows]
@@ -129,8 +120,39 @@ class ChatService:
             v["starred"] = v["id"] in stars and not v["deleted"]
         return views
 
+    def _fetch(self, course_id: int, since: float | None, limit: int, from_id: int | None) -> list:
+        """The message rows, oldest first: the last `limit`, or `limit` from from_id on. since: only changed ones."""
+        sql = (
+            "SELECT m.*, u.name AS sender_name, u.role AS sender_role FROM messages m "
+            "JOIN users u ON u.id = m.sender_id WHERE m.course_id = ?"
+        )
+        args: list = [course_id]
+        if since:
+            sql += " AND m.updated_at > ?"
+            args.append(since)
+        if from_id is not None:
+            sql += " AND m.id >= ? ORDER BY m.id ASC LIMIT ?"
+            args += [from_id, limit]
+            return self.db.execute(sql, args).fetchall()
+        sql += " ORDER BY m.id DESC LIMIT ?"
+        args.append(limit)
+        return list(reversed(self.db.execute(sql, args).fetchall()))
+
+    @staticmethod
+    def _brief(r, viewer: User) -> dict:
+        """A short form of a message for the starred and search lists, with the same anonymous-sender masking."""
+        return {
+            "id": r["id"],
+            "text": r["body"] or r["question"] or "",
+            "is_poll": bool(r["question"]) and not r["body"],
+            "created_at": r["created_at"],
+            "mine": r["sender_id"] == viewer.id,
+            "sender_name": SenderMask.name_for(viewer, r["sender_id"], r["sender_name"], bool(r["is_anonymous"])),
+        }
+
     # ---------- stars: personal bookmarks, like WhatsApp ----------
     def set_star(self, message_id: int, user: User, starred: bool) -> None:
+        """Star or unstar a message for this user."""
         row = self.get_row(message_id)
         if starred and row["deleted"]:
             raise ValidationError("אי אפשר לסמן הודעה שנמחקה")
@@ -142,7 +164,7 @@ class ChatService:
         self.db.commit()
 
     def starred(self, course_id: int, viewer: User) -> list[dict]:
-        """ההודעות שהצופה סימן בכוכב בקורס, מהחדשה לישנה, עם אותה הסתרה של שולח אנונימי."""
+        """The messages the viewer starred in the course, newest first, with the same anonymous-sender masking."""
         rows = self.db.execute(
             "SELECT m.id, m.body, m.created_at, m.sender_id, m.is_anonymous, u.name AS sender_name, p.question "
             "FROM message_stars s JOIN messages m ON m.id = s.message_id JOIN users u ON u.id = m.sender_id "
@@ -150,23 +172,13 @@ class ChatService:
             "WHERE s.user_id = ? AND m.course_id = ? AND m.deleted = 0 ORDER BY m.id DESC",
             (viewer.id, course_id),
         ).fetchall()
-        return [
-            {
-                "id": r["id"],
-                "text": r["body"] or r["question"] or "",
-                "is_poll": bool(r["question"]) and not r["body"],
-                "created_at": r["created_at"],
-                "mine": r["sender_id"] == viewer.id,
-                "sender_name": SenderMask.name_for(viewer, r["sender_id"], r["sender_name"], bool(r["is_anonymous"])),
-            }
-            for r in rows
-        ]
+        return [self._brief(r, viewer) for r in rows]
 
     # ---------- pinned messages (course lecturer only; the route checks who) ----------
     MAX_PINS = 3
 
     def set_pinned(self, message_id: int, pinned: bool) -> int | None:
-        """נועץ או מבטל נעיצה. כשכבר יש 3 נעוצות, הישנה ביותר יוצאת. מחזיר את מזהה ההודעה שיצאה, אם יצאה."""
+        """Pin or unpin. With 3 pinned already, the oldest one drops out. Returns the id of the one that dropped, if any."""
         row = self.get_row(message_id)
         if row["deleted"]:
             raise ValidationError("אי אפשר לנעוץ הודעה שנמחקה")
@@ -186,7 +198,7 @@ class ChatService:
         return replaced
 
     def pinned(self, course_id: int, viewer: User) -> list[dict]:
-        """הנעוצות מהחדשה לישנה, עם אותה הסתרה של שולח אנונימי כמו בצ׳אט."""
+        """The pinned messages, newest pin first, with the same anonymous-sender masking as the chat."""
         rows = self.db.execute(
             "SELECT m.id, m.body, m.sender_id, m.is_anonymous, u.name AS sender_name, p.question "
             "FROM messages m JOIN users u ON u.id = m.sender_id LEFT JOIN polls p ON p.id = m.poll_id "
@@ -205,10 +217,10 @@ class ChatService:
 
     # ---------- search ----------
     def search(self, course_id: int, viewer: User, query: str, limit: int = 50) -> list[dict]:
-        """חיפוש בטקסט ההודעות ובשאלות הסקרים, מהחדש לישן.
+        """Search the message text and the poll questions, newest first.
 
-        מחפשים רק בתוכן ולא בשם השולח, כדי שחיפוש לא יחשוף מי כתב הודעה אנונימית.
-        התוצאות עוברות את אותה הסתרה של שולח כמו הצ׳אט עצמו.
+        Only the content is searched, not the sender's name, so a search can't reveal who wrote an anonymous message.
+        The results go through the same sender masking as the chat itself.
         """
         query = (query or "").strip()
         if len(query) < 2:
@@ -222,32 +234,25 @@ class ChatService:
             "ORDER BY m.id DESC LIMIT ?",
             (course_id, pattern, pattern, limit),
         ).fetchall()
-        return [
-            {
-                "id": r["id"],
-                "text": r["body"] or r["question"] or "",
-                "is_poll": bool(r["question"]) and not r["body"],
-                "created_at": r["created_at"],
-                "mine": r["sender_id"] == viewer.id,
-                "sender_name": SenderMask.name_for(viewer, r["sender_id"], r["sender_name"], bool(r["is_anonymous"])),
-            }
-            for r in rows
-        ]
+        return [self._brief(r, viewer) for r in rows]
 
     # ---------- mute: only the lecturer and the admin may post ----------
     def is_locked(self, course_id: int) -> bool:
+        """Is the chat muted for students?"""
         row = self.db.execute("SELECT chat_locked FROM courses WHERE id = ?", (course_id,)).fetchone()
         return bool(row and row["chat_locked"])
 
     def set_locked(self, course_id: int, locked: bool) -> None:
-        """ההרשאה (מרצה הקורס או מנהל) נבדקת ב-route. סטודנטים עדיין מגיבים, מצביעים ומוחקים הודעות שלהם."""
+        """The permission (the course's lecturer or an admin) is checked in the route.
+        While muted, students can still react, vote and delete their own messages.
+        """
         self.db.execute("UPDATE courses SET chat_locked = ? WHERE id = ?", (1 if locked else 0, course_id))
         self.db.commit()
 
     def delete(self, message_id: int, user: User) -> None:
-        """השולח מוחק הודעה שלו. מנהל המערכת יכול למחוק כל הודעה (טיפול בהטרדות).
+        """The sender deletes their own message. An admin can delete any message (to handle harassment).
 
-        ההודעה לא נעלמת אלא מוחלפת ב״ההודעה נמחקה״, כמו בוואטסאפ, כדי שתגובות שציטטו אותה יישארו מובנות.
+        The message doesn't disappear: it is replaced by "ההודעה נמחקה", like in WhatsApp, so replies that quoted it still make sense.
         """
         row = self.get_row(message_id)
         if row["sender_id"] != user.id and not user.is_admin:
@@ -261,6 +266,7 @@ class ChatService:
 
     # ---------- helpers ----------
     def _view(self, r, viewer: User, reactions, reply) -> dict:
+        """One message as this viewer may see it: hidden sender details, reactions, the quoted reply and the poll."""
         anonymous = bool(r["is_anonymous"])
         reveal = SenderMask.reveals_identity(viewer, anonymous)
         deleted = bool(r["deleted"])
@@ -286,6 +292,7 @@ class ChatService:
         return view
 
     def _reply_previews(self, ids: list[int], viewer: User) -> dict:
+        """A short preview of each quoted message, by id."""
         if not ids:
             return {}
         marks = ",".join("?" * len(ids))
@@ -308,6 +315,7 @@ class ChatService:
         return out
 
     def _reactions_for(self, ids: list[int], viewer: User) -> dict:
+        """For each message: the reaction counts (most common first) and the viewer's own reaction."""
         marks = ",".join("?" * len(ids))
         rows = self.db.execute(
             f"SELECT message_id, user_id, emoji FROM message_reactions WHERE message_id IN ({marks})", ids
@@ -318,7 +326,7 @@ class ChatService:
             entry["counts"][r["emoji"]] = entry["counts"].get(r["emoji"], 0) + 1
             if r["user_id"] == viewer.id:
                 entry["mine"] = r["emoji"]
-        # הנפוץ ביותר ראשון. בתיקו, הקבועים לפי הסדר שלהם, ואחריהם השאר
+        # Most common first. On a tie, the default ones in their order, then the rest
         order = {e: i for i, e in enumerate(REACTIONS)}
 
         def rank(item):
@@ -332,12 +340,13 @@ class ChatService:
 
 
 class ReactionService:
-    """reaction אחד לכל משתמש בכל הודעה: הוספה, החלפה או הסרה."""
+    """One reaction per user per message: add, replace or remove."""
 
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
     def toggle(self, message_id: int, user: User, emoji: str) -> str | None:
+        """The same emoji again removes it; another one replaces it. Returns the user's reaction now (or None)."""
         emoji = (emoji or "").strip()
         if not is_single_emoji(emoji):
             raise ValidationError("אפשר להגיב רק עם אימוג׳י אחד")
@@ -362,6 +371,7 @@ class ReactionService:
         return result
 
     def who(self, message_id: int) -> list[dict]:
+        """Who reacted with what, by name."""
         rows = self.db.execute(
             "SELECT u.name, r.emoji FROM message_reactions r JOIN users u ON u.id = r.user_id "
             "WHERE r.message_id = ? ORDER BY u.name",
@@ -371,17 +381,18 @@ class ReactionService:
 
 
 class ReadReceiptService:
-    """וי כחול: מי קרא איזו הודעה.
+    """Blue ticks: who read which message.
 
-    ״קרא״ פירושו שהצ׳אט היה פתוח על המסך של המשתמש אחרי שההודעה הגיעה.
-    השולח רואה כמה קראו, ובפרטי ההודעה גם מי ומתי. בקבוצה, וי כחול מופיע רק כשכל חברי הקורס קראו.
+    "Read" means the chat was open on the user's screen after the message arrived.
+    The sender sees how many read it, and in the message info also who and when. In a group, the blue tick shows only when
+    all course members have read it.
     """
 
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
     def mark_read(self, course_id: int, user: User, up_to_id: int) -> int:
-        """מסמן כנקראו את כל ההודעות בקורס עד up_to_id, חוץ מאלה של המשתמש עצמו."""
+        """Mark as read every message in the course up to up_to_id, except the user's own. Returns how many were new."""
         cur = self.db.execute(
             "INSERT OR IGNORE INTO message_reads (message_id, user_id, read_at) "
             "SELECT id, ?, ? FROM messages WHERE course_id = ? AND id <= ? AND sender_id != ? AND deleted = 0",
@@ -391,7 +402,7 @@ class ReadReceiptService:
         return cur.rowcount
 
     def unread_count(self, course_id: int, user: User) -> int:
-        """כמה הודעות של אחרים בקורס המשתמש עוד לא ראה. בשביל העיגול האדום על לשונית הצ׳אט."""
+        """How many messages from others in the course the user hasn't seen yet. For the red dot on the chat tab."""
         return self.db.execute(
             "SELECT COUNT(*) FROM messages m WHERE m.course_id = ? AND m.sender_id != ? AND m.deleted = 0 "
             "AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.user_id = ?)",
@@ -399,13 +410,13 @@ class ReadReceiptService:
         ).fetchone()[0]
 
     def audience(self, course_id: int, sender_id: int) -> int:
-        """כמה חברי קורס יכולים לקרוא את ההודעה (כולם חוץ מהשולח)."""
+        """How many course members can read the message (everyone except the sender)."""
         return self.db.execute(
             "SELECT COUNT(*) FROM enrollments WHERE course_id = ? AND user_id != ?", (course_id, sender_id)
         ).fetchone()[0]
 
     def receipts_for(self, course_id: int, viewer: User, limit: int = 100) -> dict:
-        """לכל אחת מההודעות האחרונות של הצופה: כמה חברי קורס קראו אותה."""
+        """For each of the viewer's recent messages: how many course members read it."""
         rows = self.db.execute(
             "SELECT m.id, COUNT(e.user_id) AS readers FROM messages m "
             "LEFT JOIN message_reads r ON r.message_id = m.id "
@@ -420,7 +431,7 @@ class ReadReceiptService:
         }
 
     def info(self, message_id: int, viewer: User) -> dict:
-        """פרטי ההודעה: רק השולח רואה מי קרא."""
+        """Message info: only the sender sees who read it."""
         row = self.db.execute("SELECT course_id, sender_id, deleted FROM messages WHERE id = ?", (message_id,)).fetchone()
         if row is None or row["deleted"]:
             raise NotFound("ההודעה לא נמצאה")

@@ -33,6 +33,7 @@ class AudioTokenEmitter {
     this.timer = setInterval(() => this._pump(), 100);
   }
 
+  // The code to play from now on (null = play nothing).
   setSymbols(symbols) { this.symbols = symbols ? symbols.slice() : null; }
 
   // A short audible two-note chime, so the class hears that a sample started.
@@ -62,6 +63,7 @@ class AudioTokenEmitter {
     if (this.ctx) { this.ctx.close(); this.ctx = null; }
   }
 
+  // Every 100 ms: schedule frames on the audio clock up to 0.6 s ahead, so a busy page never leaves a gap.
   _pump() {
     if (!this.ctx) return;
     while (this.nextFrameAt < this.ctx.currentTime + 0.6) {
@@ -71,6 +73,7 @@ class AudioTokenEmitter {
     }
   }
 
+  // One frame starting at t0: the sync tone, then each symbol's tone, all on the same oscillator.
   _scheduleFrame(t0, symbols) {
     const P = this.P;
     const f = this.osc.frequency;

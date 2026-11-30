@@ -10,7 +10,10 @@
     SYMBOL_MS: 130,
     GAP_MS: 120,
     SYMBOLS_PER_FRAME: 5,
+    // How long one frame takes to play.
     frameMs() { return this.SYNC_MS + this.SYMBOL_MS * this.SYMBOLS_PER_FRAME + this.GAP_MS; },
+    // [4 data symbols, check] -> the 12-bit code, or null if the check symbol is wrong.
+    // The same as AudioTokenService.decode on the server.
     decodeSymbols(symbols) {
       if (symbols.length !== 5) return null;
       const data = symbols.slice(0, 4);

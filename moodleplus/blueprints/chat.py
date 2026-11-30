@@ -1,4 +1,4 @@
-"""API של הצ׳אט. הדפדפן עושה polling כל 2.5 שניות."""
+"""The chat API. The browser polls every 2.5 seconds."""
 import time
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file
@@ -14,10 +14,11 @@ from ..services.courses import CourseService, EnrollmentService
 from ..services.polls import PollService
 
 bp = Blueprint("chat", __name__, url_prefix="/api")
-# העמוד עצמו (לא API) יושב ב-blueprint נפרד בלי הקידומת /api, ונרשם יחד עם bp
+# The page itself (not API) lives in a separate blueprint without the /api prefix, and is registered with bp
 page_bp = Blueprint("chat_page", __name__)
 
-# חפיפה קטנה בין בקשות, כדי שלא נפספס הודעה שנכתבה בדיוק בזמן הבקשה. הדפדפן מסנן כפילויות לפי id.
+# A small overlap between requests, so a message written exactly during a request isn't missed.
+# The browser drops duplicates by id.
 OVERLAP_SECONDS = 1.0
 
 
@@ -31,15 +32,20 @@ def _themes() -> ChatThemeService:
 
 
 def _require_member_of_message(message_id: int):
+    """The message's row, after checking the user is a member of its course."""
     row = _chat().get_row(message_id)
     EnrollmentService(get_db()).require_member(row["course_id"], current_user())
     return row
 
 
+def _require_member(course_id: int) -> None:
+    EnrollmentService(get_db()).require_member(course_id, current_user())
+
+
 @page_bp.get("/courses/<int:course_id>/chat")
 @login_required
 def page(course_id: int):
-    """הצ׳אט במסך מלא. עמוד הקורס מציג רק כרטיס שמוביל לכאן."""
+    """The full-screen chat. The course page only shows a card that leads here."""
     db = get_db()
     enrollments = EnrollmentService(db)
     role = enrollments.require_member(course_id, current_user())
@@ -50,9 +56,9 @@ def page(course_id: int):
         can_manage=role in ("admin", "lecturer"),
         members=len(enrollments.members(course_id)),
         locked=ChatService(db).is_locked(course_id),
-        can_pin=role in ("lecturer", "admin"),  # מרצה הקורס ומנהלי המערכת נועצים
+        can_pin=role in ("lecturer", "admin"),  # the course's lecturer and the admins pin
         theme=_themes().get(current_user(), course_id),
-        embed=request.args.get("embed") == "1",  # טעון בתוך עמוד הקורס, שמחליק אותו פנימה
+        embed=request.args.get("embed") == "1",  # loaded inside the course page, which slides it in
         wallpapers=WALLPAPERS,
         bubbles=BUBBLES,
     )
@@ -61,18 +67,20 @@ def page(course_id: int):
 @bp.get("/courses/<int:course_id>/chat")
 @login_required
 def messages(course_id: int):
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    """New messages since `since`, plus the read ticks, the lock and the pinned messages.
+    With `from_id`: older messages from that id on, to jump to a search result."""
+    _require_member(course_id)
     since = request.args.get("since", type=float)
     from_id = request.args.get("from_id", type=int)
     now = time.time()
-    if from_id is not None:  # טעינת הודעות ישנות כדי לקפוץ לתוצאת חיפוש
+    if from_id is not None:
         items = _chat().list_messages(course_id, current_user(), from_id=from_id, limit=2000)
         return jsonify(ok=True, messages=items)
     items = _chat().list_messages(course_id, current_user(), since=since)
-    # הווים משתנים גם בלי שההודעה עצמה השתנתה, לכן הם נשלחים בכל בקשה
+    # The ticks change even when the message itself didn't, so they are sent with every request
     receipts = ReadReceiptService(get_db()).receipts_for(course_id, current_user())
     locked = _chat().is_locked(course_id)
-    pinned = _chat().pinned(course_id, current_user())  # קטן (עד 3), נשלח בכל בקשה כדי שהפס יתעדכן אצל כולם
+    pinned = _chat().pinned(course_id, current_user())  # small (up to 3), sent every time so the bar updates for everyone
     return jsonify(ok=True, now=now - OVERLAP_SECONDS, messages=items, receipts=receipts, locked=locked,
                    pinned=pinned)
 
@@ -80,7 +88,7 @@ def messages(course_id: int):
 @bp.post("/messages/<int:message_id>/pin")
 @login_required
 def pin(message_id: int):
-    """נעיצה: המרצה של הקורס ומנהלי המערכת. סטודנטים לא."""
+    """Pin or unpin: the course's lecturer and the admins. Not students."""
     row = _require_member_of_message(message_id)
     if EnrollmentService(get_db()).role_in(row["course_id"], current_user()) not in ("lecturer", "admin"):
         raise Forbidden("רק המרצה של הקורס או מנהל המערכת יכולים לנעוץ הודעות")
@@ -92,14 +100,14 @@ def pin(message_id: int):
 @bp.get("/courses/<int:course_id>/chat/search")
 @login_required
 def search(course_id: int):
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    _require_member(course_id)
     return jsonify(ok=True, results=_chat().search(course_id, current_user(), request.args.get("q", "")))
 
 
 @bp.post("/courses/<int:course_id>/chat/lock")
 @login_required
 def lock(course_id: int):
-    """השתקת סטודנטים: רק מרצה הקורס או מנהל המערכת."""
+    """Mute or unmute the students: only the course's lecturer or an admin."""
     EnrollmentService(get_db()).require_manager(course_id, current_user())
     locked = bool((request.get_json(silent=True) or {}).get("locked"))
     _chat().set_locked(course_id, locked)
@@ -109,7 +117,8 @@ def lock(course_id: int):
 @bp.post("/courses/<int:course_id>/chat/read")
 @login_required
 def mark_read(course_id: int):
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    """The user has read everything up to message `up_to`."""
+    _require_member(course_id)
     try:
         up_to = int((request.get_json(silent=True) or {}).get("up_to", 0))
     except (TypeError, ValueError):
@@ -129,6 +138,7 @@ def delete(message_id: int):
 @bp.get("/messages/<int:message_id>/info")
 @login_required
 def info(message_id: int):
+    """Who has read the message and who hasn't yet."""
     _require_member_of_message(message_id)
     return jsonify(ok=True, **ReadReceiptService(get_db()).info(message_id, current_user()))
 
@@ -136,7 +146,8 @@ def info(message_id: int):
 @bp.post("/courses/<int:course_id>/chat")
 @login_required
 def send(course_id: int):
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    """Send a message. Body: body, reply_to (a message id, optional) and anonymous."""
+    _require_member(course_id)
     body = request.get_json(silent=True) or {}
     reply_to = body.get("reply_to")
     try:
@@ -152,6 +163,7 @@ def send(course_id: int):
 @bp.post("/messages/<int:message_id>/reactions")
 @login_required
 def react(message_id: int):
+    """Add or remove the user's reaction (one per user per message)."""
     _require_member_of_message(message_id)
     emoji = (request.get_json(silent=True) or {}).get("emoji", "")
     mine = ReactionService(get_db()).toggle(message_id, current_user(), emoji)
@@ -169,6 +181,7 @@ def who_reacted(message_id: int):
 @bp.post("/messages/<int:message_id>/star")
 @login_required
 def star(message_id: int):
+    """Star or unstar a message. Stars are personal: only the user sees them."""
     _require_member_of_message(message_id)
     starred = bool((request.get_json(silent=True) or {}).get("starred"))
     _chat().set_star(message_id, current_user(), starred)
@@ -178,12 +191,13 @@ def star(message_id: int):
 @bp.get("/courses/<int:course_id>/chat/starred")
 @login_required
 def starred(course_id: int):
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    _require_member(course_id)
     return jsonify(ok=True, results=_chat().starred(course_id, current_user()))
 
 
 # ---------- personal look: wallpaper and the colour of my own messages ----------
 def _theme_json(theme, course_id: int) -> dict:
+    """The theme as the browser needs it. ?v= changes with each new image, so the browser doesn't show an old one."""
     return {"wallpaper": theme.wallpaper, "bubble": theme.bubble, "custom_here": theme.custom_here,
             "image_url": f"/api/courses/{course_id}/chat/wallpaper?v={theme.image_version}" if theme.image_path else ""}
 
@@ -191,8 +205,9 @@ def _theme_json(theme, course_id: int) -> dict:
 @bp.post("/courses/<int:course_id>/chat/theme")
 @login_required
 def save_theme(course_id: int):
-    """JSON, או multipart כשמעלים תמונה. scope: here (רק הצ׳אט הזה) או all (כל הצ׳אטים שלי)."""
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    """Save or reset the look. JSON, or multipart when an image is uploaded.
+    scope: "here" (only this chat) or "all" (all my chats)."""
+    _require_member(course_id)
     data = request.get_json(silent=True) if request.is_json else request.form
     everywhere = (data.get("scope") or "here") == "all"
     if data.get("reset"):
@@ -208,8 +223,8 @@ def save_theme(course_id: int):
 @bp.get("/courses/<int:course_id>/chat/wallpaper")
 @login_required
 def wallpaper(course_id: int):
-    """תמונת הרקע של המשתמש המחובר. כל אחד מקבל רק את שלו."""
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    """The signed-in user's wallpaper image. Each user gets only their own."""
+    _require_member(course_id)
     path = _themes().image_file(current_user(), course_id)
     if path is None or not path.exists():
         raise NotFound("אין תמונת רקע")
@@ -221,6 +236,6 @@ def wallpaper(course_id: int):
 @bp.get("/courses/<int:course_id>/chat/unread")
 @login_required
 def unread(course_id: int):
-    """בשביל העיגול האדום על לשונית הצ׳אט, כשחוזרים מהצ׳אט בלי לטעון את עמוד הקורס מחדש."""
-    EnrollmentService(get_db()).require_member(course_id, current_user())
+    """For the red dot on the chat tab, when coming back from the chat without reloading the course page."""
+    _require_member(course_id)
     return jsonify(ok=True, unread=ReadReceiptService(get_db()).unread_count(course_id, current_user()))

@@ -71,7 +71,7 @@ def test_process_pipeline(recs, people):
     assert done.status == "ready"
     assert done.summary.startswith("שיעור על UML")
     assert len(done.key_points) == 2
-    # ממוין, ובלי פרקים שמחוץ להקלטה או שבורים
+    # sorted, and without chapters outside the recording or broken ones
     assert done.chapters == [{"start": 0, "title": "UML"}, {"start": 300, "title": "Design Patterns"}]
     assert done.transcript[0]["text"].startswith("שלום")
     assert "[300] עכשיו נעבור" in llm.prompts[0]
@@ -87,7 +87,7 @@ def test_summary_failure_keeps_transcript_and_retry_skips_transcription(recs, pe
     recs.retry(rec.id)
     ok = recs.process(rec.id, transcriber, LessonSummarizer(FakeLLM()))
     assert ok.status == "ready"
-    assert transcriber.calls == 1  # לא תמללנו שוב
+    assert transcriber.calls == 1  # didn't transcribe again
 
 
 def test_transcriber_crash_marks_failed(recs, people):
@@ -132,7 +132,7 @@ class _ApiError(Exception):
 
 
 def _scripted_provider(script):
-    """GeminiProvider שבמקום רשת מחזיר תשובות לפי תסריט: {model: [תשובה או שגיאה, ...]}."""
+    """A GeminiProvider that returns scripted answers instead of using the network: {model: [answer or error, ...]}."""
     from moodleplus.services.llm import GeminiProvider
 
     class Scripted(GeminiProvider):
@@ -195,12 +195,12 @@ def test_media_only_for_members_and_upload_only_for_lecturer(app, client):
     assert conn.execute("SELECT COUNT(*) FROM recordings").fetchone()[0] == 1
 
     login(client, stud.id)
-    assert client.get("/recordings/1/media").status_code == 302  # עדיין טיוטה: הסרטון לא נשלח, מפנים חזרה
+    assert client.get("/recordings/1/media").status_code == 302  # still a draft: the video isn't sent, the student is sent back
     login(client, lect.id)
     client.post("/recordings/1/publish", data={"published": "1"})
     login(client, stud.id)
     res = client.get("/recordings/1/media", headers={"Range": "bytes=1-3"})
-    assert res.status_code == 206 and res.data == b"ide"  # Range עובד, כך שאפשר לקפוץ לפרק
+    assert res.status_code == 206 and res.data == b"ide"  # Range works, so the player can jump to a chapter
     res.close()
     login(client, outsider.id)
     assert client.get("/recordings/1/media").status_code == 302
@@ -222,12 +222,12 @@ def test_course_shows_cards_and_recording_page_has_details(app, client):
     login(client, stud.id)
     course_page = client.get(f"/courses/{course.id}").get_data(as_text=True)
     assert f'href="/recordings/{rec.id}"' in course_page and "rec-card" in course_page
-    assert "ראשי פרקים" not in course_page  # הפרטים רק בעמוד ההקלטה
+    assert "ראשי פרקים" not in course_page  # the details are only on the recording page
 
     page = client.get(f"/recordings/{rec.id}").get_data(as_text=True)
     assert "ראשי פרקים" in page and "Design Patterns" in page and "שיעור על UML" in page
     assert f'class="back-link" href="/courses/{course.id}#recordings"' in page
-    assert "מחק הקלטה" not in page  # סטודנט לא רואה כפתורי ניהול
+    assert "מחק הקלטה" not in page  # a student doesn't see the management buttons
     login(client, lect.id)
     assert "מחק הקלטה" in client.get(f"/recordings/{rec.id}").get_data(as_text=True)
 
@@ -273,11 +273,11 @@ def test_edit_details_chapters_sorted_and_validated(recs, people):
     assert done.key_points == ["נקודה א", "נקודה ב"]
     assert done.chapters == [{"start": 0, "title": "פתיחה"}, {"start": 300, "title": "פרק שני"}]
     with pytest.raises(ValidationError):
-        recs.update_details(rec.id, "", "", [], [])                   # בלי שם
+        recs.update_details(rec.id, "", "", [], [])                   # no name
     with pytest.raises(ValidationError):
-        recs.update_details(rec.id, "שם", "", [], [("1:00", "")])     # פרק בלי כותרת
+        recs.update_details(rec.id, "שם", "", [], [("1:00", "")])     # a chapter with no title
     with pytest.raises(ValidationError):
-        recs.update_details(rec.id, "שם", "", [], [("1:00", "א"), ("1:00", "ב")])  # אותו זמן
+        recs.update_details(rec.id, "שם", "", [], [("1:00", "א"), ("1:00", "ב")])  # the same time
 
 
 def test_edit_transcript_keeps_times(recs, people):
@@ -291,7 +291,7 @@ def test_edit_transcript_keeps_times(recs, people):
 
 
 def test_cannot_edit_while_processing(recs, people):
-    rec = _upload(recs, people["course"].id)  # עדיין 'uploaded'
+    rec = _upload(recs, people["course"].id)  # still 'uploaded'
     with pytest.raises(ValidationError):
         recs.update_details(rec.id, "שם", "", [], [])
 
@@ -309,7 +309,7 @@ def test_only_lecturer_edits_and_publishes(app, client):
     conn.close()
 
     login(client, stud.id)
-    assert client.get(f"/recordings/{rec.id}").status_code == 302  # טיוטה: כאילו לא קיימת
+    assert client.get(f"/recordings/{rec.id}").status_code == 302  # a draft: as if it doesn't exist
     client.post(f"/recordings/{rec.id}/publish", data={"published": "1"})
     client.post(f"/recordings/{rec.id}/edit", data={"title": "פריצה"})
     conn = connect(app.config["DATABASE"])
@@ -367,11 +367,11 @@ def test_feedback_writer_cleans_items():
 
     fb = LessonFeedbackWriter(FakeLLM(response=FEEDBACK_JSON)).write(SEGMENTS)
     assert fb.overall.startswith("שיעור ברור")
-    assert len(fb.items) == 3  # הפריט בלי issue נזרק
+    assert len(fb.items) == 3  # the item without an issue is dropped
     assert fb.items[0] == {"start": 5, "category": "language", "quote": "שלושה מחלקות",
                            "issue": "התאמה במין", "suggestion": "שלוש מחלקות"}
-    assert fb.items[1]["start"] == 330          # הוגבל לאורך ההקלטה
-    assert fb.items[2]["category"] == "clarity"  # קטגוריה לא מוכרת
+    assert fb.items[1]["start"] == 330          # clamped to the recording's length
+    assert fb.items[2]["category"] == "clarity"  # an unknown category
     assert fb.items[2]["start"] == 0
 
 
@@ -380,11 +380,11 @@ def test_feedback_flow_pending_ready_and_failure(recs, people):
 
     rec = _upload(recs, people["course"].id)
     with pytest.raises(ValidationError):
-        recs.request_feedback(rec.id)  # עוד אין תמלול
+        recs.request_feedback(rec.id)  # no transcript yet
     recs.process(rec.id, FakeTranscriber(), LessonSummarizer(FakeLLM()))
     recs.request_feedback(rec.id)
     assert recs.get(rec.id).feedback_status == "pending"
-    assert recs.pending_feedback_ids() == [(rec.id, 1)]  # (הקלטה, מספר בקשה)
+    assert recs.pending_feedback_ids() == [(rec.id, 1)]  # (recording, job number)
     done = recs.write_feedback(rec.id, LessonFeedbackWriter(FakeLLM(response=FEEDBACK_JSON)))
     assert done.feedback_status == "ready" and done.feedback["items"][0]["quote"] == "שלושה מחלקות"
 
@@ -397,7 +397,7 @@ def test_feedback_failure_allows_retry(recs, people):
     recs.request_feedback(rec.id)
     failed = recs.write_feedback(rec.id, LessonFeedbackWriter(FakeLLM(fail=True)))
     assert failed.feedback_status == "failed" and "המכסה" in failed.feedback_error
-    assert failed.can_request_feedback  # עוד לא נוצר משוב, אז מותר לנסות שוב
+    assert failed.can_request_feedback  # no feedback was written yet, so trying again is allowed
 
 
 def test_feedback_visible_only_to_course_lecturer(app, client):
@@ -423,14 +423,14 @@ def test_feedback_visible_only_to_course_lecturer(app, client):
     page = client.get(f"/recordings/{rec.id}").get_data(as_text=True)
     assert "משוב אישי על השיעור" in page and "שלושה מחלקות" in page
 
-    for viewer in (stud, admin):  # גם מנהל המערכת לא רואה
+    for viewer in (stud, admin):  # the admin doesn't see it either
         login(client, viewer.id)
         page = client.get(f"/recordings/{rec.id}").get_data(as_text=True)
         assert "משוב אישי" not in page and "שלושה מחלקות" not in page
         assert client.get(f"/api/recordings/{rec.id}/feedback-status").status_code == 403
-        assert client.post(f"/recordings/{rec.id}/feedback").status_code == 302  # נדחה עם הודעה
+        assert client.post(f"/recordings/{rec.id}/feedback").status_code == 302  # refused with a message
 
-    login(client, other_lect.id)  # מרצה שלא משויך לקורס
+    login(client, other_lect.id)  # a lecturer who isn't in the course
     assert client.get(f"/api/recordings/{rec.id}/feedback-status").status_code == 403
 
 
@@ -445,10 +445,10 @@ def test_one_feedback_per_recording_until_transcript_is_edited(recs, people):
     assert not done.can_request_feedback
     with pytest.raises(ValidationError):
         recs.request_feedback(rec.id)
-    # שמירה בלי שינוי בתמלול לא פותחת משוב חדש
+    # saving with no change to the transcript doesn't allow new feedback
     same = [s["text"] for s in done.transcript]
     assert not recs.update_transcript(rec.id, same).can_request_feedback
-    # עריכה אמיתית של התמלול פותחת משוב חדש
+    # a real edit of the transcript allows new feedback
     assert recs.update_transcript(rec.id, ["תוקן", same[1]]).can_request_feedback
     recs.request_feedback(rec.id)
     assert recs.get(rec.id).feedback_status == "pending"
@@ -469,10 +469,10 @@ def test_cancel_discards_the_late_result(recs, people):
     job = recs.request_feedback(rec.id)
     recs.cancel_feedback(rec.id)
     assert recs.get(rec.id).feedback_status == ""
-    # הכתיבה ברקע מסתיימת אחרי הביטול: התוצאה נזרקת
+    # the background writing ends after the cancel: the result is thrown away
     late = recs.write_feedback(rec.id, LessonFeedbackWriter(FakeLLM(response=FEEDBACK_JSON)), job)
     assert late.feedback_status == "" and late.feedback is None
-    assert late.can_request_feedback  # אחרי ביטול אפשר לבקש שוב
+    assert late.can_request_feedback  # after a cancel, asking again is allowed
 
 
 def test_transcription_gets_course_hint(recs, people):
@@ -527,13 +527,13 @@ def test_feedback_belongs_to_the_lecturer_who_uploaded(app, client):
     recs.write_feedback(rec.id, LessonFeedbackWriter(FakeLLM(response=FEEDBACK_JSON)))
 
     assert "שלושה מחלקות" in client.get(f"/recordings/{rec.id}").get_data(as_text=True)
-    login(client, colleague.id)  # מרצה אחר באותו קורס: לא רואה ביקורת על עמית
+    login(client, colleague.id)  # another lecturer in the same course: doesn't see a review of a colleague
     assert "משוב אישי" not in client.get(f"/recordings/{rec.id}").get_data(as_text=True)
     assert client.get(f"/api/recordings/{rec.id}/feedback-status").status_code == 403
     client.post(f"/recordings/{rec.id}/feedback/cancel")
     assert recs.get(rec.id).feedback_status == "ready"
 
-    # המעלה הוסר מהקורס: המשוב עובר למרצים שנשארו, כדי שלא יישאר יתום
+    # the uploader was removed from the course: the feedback goes to the remaining lecturers, so it isn't orphaned
     EnrollmentService(conn).unenroll(course.id, uploader.id)
     assert "שלושה מחלקות" in client.get(f"/recordings/{rec.id}").get_data(as_text=True)
     conn.close()

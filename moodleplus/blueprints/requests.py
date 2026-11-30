@@ -1,4 +1,4 @@
-"""פניות למנהלי המערכת. סטודנטים ומרצים פותחים ועונים, מנהלים עונים ומעדכנים סטטוס."""
+"""Requests to the admins. Students and lecturers open them and reply; admins reply and set the status."""
 import time
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
@@ -16,7 +16,7 @@ def _service() -> RequestService:
 
 @bp.app_context_processor
 def request_badge():
-    """המספר שליד ״פניות״ בתפריט החשבון, בכל עמוד."""
+    """The numbers next to "requests" (and "sign-ups" for an admin) in the account menu, on every page."""
     user = current_user()
     if not user:
         return {}
@@ -31,6 +31,7 @@ def request_badge():
 @bp.get("/requests")
 @login_required
 def index():
+    """A user's own requests. An admin goes to the inbox of everyone's requests instead."""
     if current_user().is_admin:
         return redirect(url_for("requests.inbox"))
     return render_template("requests/index.html", items=_service().mine(current_user()), statuses=STATUSES,
@@ -48,12 +49,13 @@ def create():
 @bp.get("/admin/requests")
 @role_required("admin")
 def inbox():
+    """The admins' inbox, with a count for each status. "open" = new + in progress."""
     status = request.args.get("status") or "open"
     service = _service()
     everything = service.all()
     counts = {key: sum(1 for r in everything if r.status == key) for key in STATUSES}
     counts["open"] = counts["new"] + counts["in_progress"]
-    # כל הפניות נשלחות, והסינון לפי סטטוס קורה בדפדפן בלי לטעון את העמוד מחדש
+    # All requests are sent, and the browser filters them by status without reloading the page
     return render_template("requests/inbox.html", items=everything, status=status, counts=counts,
                            statuses=STATUSES, keep_days=KEEP_CLOSED_DAYS, now=time.time())
 
@@ -61,6 +63,7 @@ def inbox():
 @bp.get("/requests/<int:request_id>")
 @login_required
 def show(request_id: int):
+    """One request and its replies. When its author opens it, the new replies are marked as seen."""
     service = _service()
     req = service.get_visible(request_id, current_user())
     if req.user_id == current_user().id:
@@ -77,6 +80,7 @@ def show(request_id: int):
 @bp.post("/requests/<int:request_id>/reply")
 @login_required
 def reply(request_id: int):
+    """Add a reply. An admin can reply as "the team" instead of by name."""
     _service().reply(request_id, current_user(), request.form.get("body", ""),
                      as_team=request.form.get("as_team") == "1")
     return redirect(url_for("requests.show", request_id=request_id) + "#reply")

@@ -1,4 +1,4 @@
-"""ציונים: מבחנים ובחנים, משקלים, טבלת הציונים של המרצה, וערעורים של סטודנטים."""
+"""Grades: exams and quizzes, weights, the lecturer's grade table, and student appeals."""
 from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
 
 from ..db import get_db
@@ -11,7 +11,8 @@ bp = Blueprint("grades", __name__)
 
 
 def section_context(course_id: int, role: str) -> dict:
-    """מה שלשונית ״מטלות וציונים״ בעמוד הקורס צריכה. סטודנט מקבל רק את הציונים שלו שפורסמו."""
+    """What the "assignments and grades" tab of the course page needs.
+    A student gets only their own published grades; a lecturer gets the exams and the weights."""
     db = get_db()
     components = Gradebook(db).components(course_id)
     ctx = {"weights": {c.id: c.weight for c in components if c.kind == "assignment"}}
@@ -23,11 +24,13 @@ def section_context(course_id: int, role: str) -> dict:
 
 
 def _manage_course(course_id: int):
+    """The course, after checking the user manages it."""
     EnrollmentService(get_db()).require_manager(course_id, current_user())
     return CourseService(get_db()).get(course_id)
 
 
 def _manage_exam(exam_id: int):
+    """The service and the exam, after checking the user manages the exam's course."""
     service = ExamService(get_db())
     exam = service.get(exam_id)
     EnrollmentService(get_db()).require_manager(exam.course_id, current_user())
@@ -42,6 +45,7 @@ def _exam_page(exam_id: int):
 @bp.get("/courses/<int:course_id>/grades")
 @login_required
 def table(course_id: int):
+    """The grade table: a row per student, a column per graded item, and the weighted final grade."""
     course = _manage_course(course_id)
     components, rows = Gradebook(get_db()).table(course_id)
     return render_template("grades/table.html", course=course, components=components, rows=rows,
@@ -51,6 +55,7 @@ def table(course_id: int):
 @bp.post("/courses/<int:course_id>/grades/weights")
 @login_required
 def weights(course_id: int):
+    """Save the weights. Form fields are named w_<component key>."""
     _manage_course(course_id)
     values = {k[2:]: v for k, v in request.form.items() if k.startswith("w_")}
     total = Gradebook(get_db()).set_weights(course_id, values)
@@ -81,6 +86,7 @@ def create(course_id: int):
 @bp.get("/exams/<int:exam_id>")
 @login_required
 def exam(exam_id: int):
+    """The exam page: every student with their grade, and the open appeals."""
     service, item = _manage_exam(exam_id)
     return render_template("grades/exam.html", exam=item, course=CourseService(get_db()).get(item.course_id),
                            roster=service.roster(exam_id), appeals=service.pending_appeals(exam_id))
@@ -108,8 +114,9 @@ def delete(exam_id: int):
 @bp.post("/exams/<int:exam_id>/grades")
 @login_required
 def save_grades(exam_id: int):
-    """g_<id> הוא מה שהוקלד ו-o_<id> מה שהיה כשהעמוד נטען. נשמר רק מה שהשתנה, כך שטופס ישן
-    לא דורס ציון שהתעדכן בינתיים (למשל אחרי ערעור, או על ידי מרצה אחר)."""
+    """Save the grades that changed. g_<id> is what was typed, o_<id> is what it was when the page loaded.
+    Only changed grades are saved, so an old form doesn't overwrite a grade updated in the meantime
+    (after an appeal, for example, or by another lecturer)."""
     service, _ = _manage_exam(exam_id)
     changes = {}
     for key, value in request.form.items():
@@ -123,6 +130,7 @@ def save_grades(exam_id: int):
 @bp.post("/exams/<int:exam_id>/import")
 @login_required
 def import_grades(exam_id: int):
+    """Import grades from a CSV or XLSX file (email and grade), and report what was skipped."""
     service, _ = _manage_exam(exam_id)
     file = request.files.get("file")
     if not file or not file.filename:
@@ -140,6 +148,7 @@ def import_grades(exam_id: int):
 @bp.post("/exams/<int:exam_id>/publish")
 @login_required
 def publish(exam_id: int):
+    """Show the grades to the students, or hide them again."""
     service, _ = _manage_exam(exam_id)
     published = request.form.get("published") == "1"
     count = service.set_published(exam_id, published)
@@ -151,6 +160,7 @@ def publish(exam_id: int):
 @bp.post("/exam-grades/<int:grade_id>/appeal/resolve")
 @login_required
 def resolve_appeal(grade_id: int):
+    """Accept an appeal (with a new grade) or reject it, with a reply to the student."""
     service = ExamService(get_db())
     grade = service.get_grade(grade_id)
     _manage_exam(grade.exam_id)
@@ -164,6 +174,7 @@ def resolve_appeal(grade_id: int):
 @bp.post("/exam-grades/<int:grade_id>/appeal")
 @login_required
 def appeal(grade_id: int):
+    """A student appeals their own exam grade."""
     service = ExamService(get_db())
     course_id = service.get(service.get_grade(grade_id).exam_id).course_id
     EnrollmentService(get_db()).require_student(course_id, current_user())

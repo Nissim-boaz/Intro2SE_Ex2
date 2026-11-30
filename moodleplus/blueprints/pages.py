@@ -1,10 +1,11 @@
-"""עמודים ציבוריים: מדיניות פרטיות ותנאי שימוש. פתוחים לכולם, גם בלי התחברות (Google דורש אותם)."""
+"""Public pages: privacy policy and terms of use. Open to everyone, signed in or not (Google requires them)."""
 from flask import Blueprint, current_app, render_template
 
 bp = Blueprint("pages", __name__)
 
 
 def _contact() -> str:
+    """The contact address shown on the pages: the main admin's email."""
     return current_app.config["ADMIN_EMAIL"]
 
 

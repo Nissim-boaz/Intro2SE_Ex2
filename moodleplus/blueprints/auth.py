@@ -1,4 +1,4 @@
-"""התחברות: Google ID Token, ומצב MOCK_AUTH לפיתוח ולדמו."""
+"""Sign-in: a Google ID token, or MOCK_AUTH mode for development and demos."""
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 
 from ..db import get_db
@@ -13,6 +13,7 @@ bp = Blueprint("auth", __name__)
 
 
 def _safe_next(value: str | None) -> str:
+    """Where to go after sign-in. Only a path on this site is allowed ("//x" would lead to another site)."""
     if value and value.startswith("/") and not value.startswith("//"):
         return value
     return url_for("courses.index")
@@ -20,6 +21,7 @@ def _safe_next(value: str | None) -> str:
 
 @bp.get("/login")
 def login():
+    """The sign-in page. Remembers where to return to after signing in."""
     if current_user():
         return redirect(_safe_next(request.args.get("next")))
     session["next"] = _safe_next(request.args.get("next"))
@@ -33,11 +35,12 @@ def login():
 
 @bp.post("/auth/google")
 def google():
+    """Check the Google ID token, and sign in the user with that email if they are in the users table."""
     verifier = current_app.extensions.get("google_verifier") or GoogleTokenVerifier(
         current_app.config["GOOGLE_CLIENT_ID"]
     )
-    # הדפדפן שולח את ה-credential ב-fetch מאותו אתר (callback של Google Identity Services),
-    # ולכן עוגיית ה-session נשמרת ואפשר לחזור לעמוד שממנו הגיעו.
+    # The browser sends the credential with a fetch from the same site (the Google Identity Services callback),
+    # so the session cookie is kept and we can return to the page the user came from.
     payload = request.get_json(silent=True) or request.form
     try:
         info = verifier.verify(payload.get("credential", ""))
@@ -54,6 +57,7 @@ def google():
 
 
 def _fail(message: str):
+    """A failed sign-in: JSON for the fetch, or a message on the sign-in page."""
     if request.is_json:
         return jsonify(ok=False, error=message), 403
     flash(message, "error")
@@ -62,13 +66,10 @@ def _fail(message: str):
 
 @bp.post("/auth/mock")
 def mock():
+    """Development mode only: sign in as any user picked from the list, with no authentication."""
     if not current_app.config["MOCK_AUTH"]:
         return redirect(url_for("auth.login"))
     user = UserService(get_db()).get(int(request.form["user_id"]))
-    return _finish(user)
-
-
-def _finish(user):
     target = session.get("next")
     login_user(user, via="mock")
     return redirect(_safe_next(target))
@@ -82,12 +83,12 @@ def logout():
 
 @bp.route("/signup", methods=["GET", "POST"])
 def signup():
-    """פתוח לכולם: מי שעוד לא במערכת מבקש גישה. אחרי שמנהל מאשר, נכנסים עם Google."""
+    """Open to everyone: someone who isn't in the system asks for access. After an admin approves, they sign in with Google."""
     if current_user():
         return redirect(url_for("courses.index"))
     form = request.form
     if request.method == "POST":
-        if form.get("website"):  # השדה הנסתר מולא: כנראה בוט. עונים כרגיל ולא שומרים כלום
+        if form.get("website"):  # the hidden field was filled in: probably a bot. Answer as usual and save nothing
             return render_template("auth/signup.html", sent=form.get("email", ""), form={})
         try:
             req = SignupService(get_db()).submit(form.get("name", ""), form.get("email", ""), form.get("role", ""))

@@ -1,4 +1,5 @@
-"""ערעור על נוכחות: סטודנט שסומן חסר בדגימה שנסגרה כותב למרצה, והמרצה מקבל (ונרשם לו סימון ידני) או דוחה."""
+"""Attendance appeals: a student marked absent in a closed sample writes to the lecturer, and the lecturer accepts
+(and the student gets a manual mark) or rejects."""
 from __future__ import annotations
 
 import sqlite3
@@ -13,6 +14,8 @@ STATUS_LABELS = {"pending": "ממתין לתשובת המרצה", "accepted": "�
 
 @dataclass(frozen=True)
 class AttendanceAppeal:
+    """An appeal, with the student's name and the lesson and sample it is about."""
+
     id: int
     sample_id: int
     student_id: int
@@ -37,7 +40,7 @@ class AttendanceAppeal:
 
 @dataclass(frozen=True)
 class HistoryCell:
-    """דגימה אחת בהיסטוריה של הסטודנט."""
+    """One sample in the student's history."""
     sample: Sample
     record: Record | None
     appeal: AttendanceAppeal | None
@@ -45,21 +48,26 @@ class HistoryCell:
 
     @property
     def can_appeal(self) -> bool:
+        """The student can appeal a closed sample they were absent from, once."""
         return self.closed and self.record is None and self.appeal is None
 
 
 @dataclass(frozen=True)
 class HistoryLesson:
+    """One lesson in the student's history, with a cell per sample."""
+
     lesson_id: int
     number: int
     cells: list[HistoryCell]
 
     @property
     def present(self) -> int:
+        """In how many samples the student was present."""
         return sum(1 for c in self.cells if c.record)
 
     @property
     def percent(self) -> int:
+        """The percent of samples the student was present in."""
         return round(100 * self.present / len(self.cells)) if self.cells else 0
 
 
@@ -71,6 +79,8 @@ _SELECT = (
 
 
 class AttendanceAppealService:
+    """Students appeal; lecturers see the open appeals and answer them."""
+
     def __init__(self, db: sqlite3.Connection, attendance: AttendanceService):
         self.db = db
         self.attendance = attendance
@@ -81,7 +91,9 @@ class AttendanceAppealService:
 
     # ---------- student ----------
     def history(self, course_id: int, student_id: int) -> list[HistoryLesson]:
-        """כל השיעורים בקורס, מהחדש לישן, עם מה שקרה בכל דגימה. דגימה פתוחה לא מוצגת: בה עושים נוכחות רגילה."""
+        """All the course's lessons, newest first, with what happened in each sample.
+        An open sample isn't shown: there the student checks in normally.
+        """
         now = self.clock.now()
         appeals = {a.sample_id: a for a in self._query("WHERE l.course_id = ? AND a.student_id = ?",
                                                        (course_id, student_id))}
@@ -98,6 +110,7 @@ class AttendanceAppealService:
         return result
 
     def appeal(self, sample_id: int, student: User, text: str) -> AttendanceAppeal:
+        """Save an appeal on a closed sample the student was absent from. One appeal per sample, and a reason is required."""
         sample = self.attendance.get_sample(sample_id)
         if sample.is_open(self.clock.now()):
             raise ValidationError("הדגימה עוד פתוחה. אפשר לבצע נוכחות רגילה מעמוד הקורס")
@@ -116,21 +129,24 @@ class AttendanceAppealService:
 
     # ---------- lecturer ----------
     def get(self, appeal_id: int) -> AttendanceAppeal:
+        """The appeal, or NotFound."""
         found = self._query("WHERE a.id = ?", (appeal_id,))
         if not found:
             raise NotFound("הערעור לא נמצא")
         return found[0]
 
     def course_of(self, appeal_id: int) -> int:
+        """The id of the appeal's course, for the permission check."""
         return self.db.execute(
             "SELECT l.course_id FROM attendance_appeals a JOIN attendance_samples s ON s.id = a.sample_id "
             "JOIN lessons l ON l.id = s.lesson_id WHERE a.id = ?", (appeal_id,)).fetchone()[0]
 
     def pending_for_lesson(self, lesson_id: int) -> list[AttendanceAppeal]:
+        """The open appeals of a lesson, oldest first."""
         return self._query("WHERE s.lesson_id = ? AND a.status = 'pending'", (lesson_id,))
 
     def pending_counts(self, course_id: int) -> dict[int, int]:
-        """כמה ערעורים פתוחים יש בכל שיעור בקורס, לפי lesson_id."""
+        """How many open appeals each lesson of the course has, by lesson_id."""
         rows = self.db.execute(
             "SELECT s.lesson_id, COUNT(*) FROM attendance_appeals a JOIN attendance_samples s ON s.id = a.sample_id "
             "JOIN lessons l ON l.id = s.lesson_id WHERE l.course_id = ? AND a.status = 'pending' GROUP BY s.lesson_id",
@@ -138,7 +154,7 @@ class AttendanceAppealService:
         return {lesson_id: n for lesson_id, n in rows}
 
     def resolve(self, appeal_id: int, lecturer: User, accept: bool, reply: str) -> AttendanceAppeal:
-        """קבלה רושמת לסטודנט נוכחות ידנית בדגימה. תשובה לסטודנט לא חובה, גם בדחייה."""
+        """Accepting gives the student a manual mark in the sample. A reply to the student is optional, also when rejecting."""
         appeal = self.get(appeal_id)
         if appeal.status != "pending":
             raise ValidationError("כבר ענית על הערעור הזה")
@@ -152,5 +168,6 @@ class AttendanceAppealService:
         return self.get(appeal_id)
 
     def _query(self, where: str, args: tuple) -> list[AttendanceAppeal]:
+        """Appeals matching a WHERE clause, oldest first."""
         rows = self.db.execute(f"{_SELECT} {where} ORDER BY a.created_at", args)
         return [AttendanceAppeal.from_row(r) for r in rows]

@@ -1,4 +1,4 @@
-"""מטלות: פרסום ועריכה (מרצה), הגשה (סטודנט), ובדיקה עם ציון (מרצה)."""
+"""Assignments: publishing and editing (lecturer), submitting (student), and grading (lecturer)."""
 import time
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
@@ -13,7 +13,7 @@ from ..services.courses import CourseService, EnrollmentService
 
 bp = Blueprint("assignments", __name__)
 
-# קבצים שבטוח לפתוח בדפדפן. כל השאר יורדים כקובץ
+# Files that are safe to open in the browser. Everything else downloads as a file
 INLINE = (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp")
 
 
@@ -22,16 +22,19 @@ def _service() -> AssignmentService:
 
 
 def _page(assignment_id: int):
+    """Back to the assignment's page."""
     return redirect(url_for("assignments.show", assignment_id=assignment_id))
 
 
 def _send(service: AssignmentService, rel: str, name: str):
+    """Send a stored file: open it in the browser if it is a safe type, otherwise download it."""
     return send_file(service.files.path(rel), download_name=name, as_attachment=not name.lower().endswith(INLINE))
 
 
 @bp.post("/courses/<int:course_id>/assignments")
 @login_required
 def create(course_id: int):
+    """Publish a new assignment, with an optional attached file."""
     EnrollmentService(get_db()).require_manager(course_id, current_user())
     form, upload = request.form, request.files.get("file")
     assignment = _service().create(
@@ -45,6 +48,7 @@ def create(course_id: int):
 @bp.get("/assignments/<int:assignment_id>")
 @login_required
 def show(assignment_id: int):
+    """The assignment page. A student sees their own submission; a lecturer sees everyone's, with grading and AI tools."""
     service = _service()
     assignment = service.get(assignment_id)
     role = EnrollmentService(get_db()).require_member(assignment.course_id, current_user())
@@ -67,6 +71,7 @@ def show(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/edit")
 @login_required
 def edit(assignment_id: int):
+    """Change the assignment. The attached file can be replaced or removed."""
     service = _service()
     EnrollmentService(get_db()).require_manager(service.get(assignment_id).course_id, current_user())
     form, upload = request.form, request.files.get("file")
@@ -81,6 +86,7 @@ def edit(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/delete")
 @login_required
 def delete(assignment_id: int):
+    """Delete the assignment and go back to the assignments tab."""
     service = _service()
     course_id = service.get(assignment_id).course_id
     EnrollmentService(get_db()).require_manager(course_id, current_user())
@@ -92,6 +98,7 @@ def delete(assignment_id: int):
 @bp.get("/assignments/<int:assignment_id>/file")
 @login_required
 def attachment(assignment_id: int):
+    """The file attached to the assignment, for course members."""
     service = _service()
     assignment = service.get(assignment_id)
     EnrollmentService(get_db()).require_member(assignment.course_id, current_user())
@@ -103,6 +110,7 @@ def attachment(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/submit")
 @login_required
 def submit(assignment_id: int):
+    """A student submits (or resubmits) a file. A submission after the due date is marked late."""
     service = _service()
     assignment = service.get(assignment_id)
     EnrollmentService(get_db()).require_student(assignment.course_id, current_user())
@@ -113,7 +121,9 @@ def submit(assignment_id: int):
 
 
 def _submission_for_viewer(submission_id: int):
-    """ההגשה, אם הצופה הוא הסטודנט שהגיש או מרצה/מנהל של הקורס. סטודנט אחר לא רואה אותה."""
+    """The submission, if the viewer is the student who submitted it or a lecturer/admin of the course.
+    Another student can't see it.
+    """
     service = _service()
     sub = service.get_submission(submission_id)
     assignment = service.get(sub.assignment_id)
@@ -125,6 +135,7 @@ def _submission_for_viewer(submission_id: int):
 @bp.get("/submissions/<int:submission_id>/file")
 @login_required
 def submission_file(submission_id: int):
+    """The submitted file."""
     service, sub = _submission_for_viewer(submission_id)
     return _send(service, sub.file_path, sub.file_name)
 
@@ -132,6 +143,7 @@ def submission_file(submission_id: int):
 @bp.post("/assignments/<int:assignment_id>/publish-grades")
 @login_required
 def publish_grades(assignment_id: int):
+    """Show the grades to the students, or hide them again."""
     service = _service()
     EnrollmentService(get_db()).require_manager(service.get(assignment_id).course_id, current_user())
     published = request.form.get("published") == "1"
@@ -144,6 +156,7 @@ def publish_grades(assignment_id: int):
 @bp.post("/submissions/<int:submission_id>/appeal")
 @login_required
 def appeal(submission_id: int):
+    """A student appeals their grade."""
     service = _service()
     sub = service.appeal(submission_id, current_user(), request.form.get("text", ""))
     flash("הערעור נשלח למרצה", "success")
@@ -153,6 +166,7 @@ def appeal(submission_id: int):
 @bp.post("/submissions/<int:submission_id>/appeal/resolve")
 @login_required
 def resolve_appeal(submission_id: int):
+    """Accept an appeal (with a new grade) or reject it, with a reply."""
     service = _service()
     sub = service.get_submission(submission_id)
     EnrollmentService(get_db()).require_manager(service.get(sub.assignment_id).course_id, current_user())
@@ -165,6 +179,7 @@ def resolve_appeal(submission_id: int):
 @bp.post("/submissions/<int:submission_id>/grade")
 @login_required
 def grade(submission_id: int):
+    """Save a grade and feedback for one submission."""
     service = _service()
     sub = service.get_submission(submission_id)
     EnrollmentService(get_db()).require_manager(service.get(sub.assignment_id).course_id, current_user())
@@ -175,18 +190,21 @@ def grade(submission_id: int):
 
 # ---------- checking with AI (lecturer) ----------
 def _ai(assignment_id: int) -> AIGradingService:
+    """The AI grading service, after checking the user manages the assignment's course."""
     service = AIGradingService(get_db(), FileStore(current_app.config["UPLOAD_DIR"]))
     EnrollmentService(get_db()).require_manager(service.assignments.get(assignment_id).course_id, current_user())
     return service
 
 
 def _ai_page(assignment_id: int):
+    """Back to the AI section of the assignment page."""
     return redirect(url_for("assignments.show", assignment_id=assignment_id) + "#ai")
 
 
 @bp.post("/assignments/<int:assignment_id>/ai/settings")
 @login_required
 def ai_settings(assignment_id: int):
+    """Save what the AI should focus on, and an optional sample solution."""
     upload = request.files.get("solution")
     _ai(assignment_id).save_settings(assignment_id, request.form.get("guidelines", ""),
                                      upload.filename if upload else "", upload,
@@ -198,11 +216,12 @@ def ai_settings(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/ai/run")
 @login_required
 def ai_run(assignment_id: int):
+    """Start the AI check of the submissions. redo=1 checks again the ones already checked."""
     service = _ai(assignment_id)
     already = service.assignments.get(assignment_id).ai_status == "running"
     job = service.request(assignment_id, redo=request.form.get("redo") == "1")
     runner = current_app.extensions.get("grading_runner")
-    if runner and not already:  # לחיצה כפולה לא מתחילה בדיקה שנייה
+    if runner and not already:  # a double click doesn't start a second check
         runner.enqueue(assignment_id, job)
     return _ai_page(assignment_id)
 
@@ -210,6 +229,7 @@ def ai_run(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/ai/cancel")
 @login_required
 def ai_cancel(assignment_id: int):
+    """Stop the AI check."""
     _ai(assignment_id).cancel(assignment_id)
     return _ai_page(assignment_id)
 
@@ -217,6 +237,7 @@ def ai_cancel(assignment_id: int):
 @bp.get("/api/assignments/<int:assignment_id>/ai-status")
 @login_required
 def ai_status(assignment_id: int):
+    """The page polls here while the AI check runs: status and progress."""
     a = _ai(assignment_id).assignments.get(assignment_id)
     return jsonify(ok=True, status=a.ai_status, done=a.ai_done, total=a.ai_total)
 
@@ -224,6 +245,7 @@ def ai_status(assignment_id: int):
 @bp.get("/assignments/<int:assignment_id>/ai/solution")
 @login_required
 def ai_solution(assignment_id: int):
+    """The sample solution given to the AI (lecturer only)."""
     service = _ai(assignment_id)
     a = service.assignments.get(assignment_id)
     if not a.ai_solution_path:
@@ -234,6 +256,7 @@ def ai_solution(assignment_id: int):
 @bp.post("/submissions/<int:submission_id>/ai/approve")
 @login_required
 def ai_approve(submission_id: int):
+    """Approve the AI's suggestion for one submission: it becomes the grade and the feedback."""
     files = FileStore(current_app.config["UPLOAD_DIR"])
     sub = AssignmentService(get_db(), files).get_submission(submission_id)
     _ai(sub.assignment_id).approve(submission_id)
@@ -244,6 +267,7 @@ def ai_approve(submission_id: int):
 @bp.post("/assignments/<int:assignment_id>/ai/approve-all")
 @login_required
 def ai_approve_all(assignment_id: int):
+    """Approve all the AI suggestions of the assignment."""
     count = _ai(assignment_id).approve_all(assignment_id)
     flash(f"אושרו {count} הצעות. הסטודנטים יראו אותן אחרי שתפרסם את הציונים", "success")
     return _page(assignment_id)
@@ -251,6 +275,7 @@ def ai_approve_all(assignment_id: int):
 
 # ---------- solution for students, and 0 for missing submissions (lecturer) ----------
 def _managed(assignment_id: int) -> AssignmentService:
+    """The service, after checking the user manages the assignment's course."""
     service = _service()
     EnrollmentService(get_db()).require_manager(service.get(assignment_id).course_id, current_user())
     return service
@@ -259,6 +284,7 @@ def _managed(assignment_id: int) -> AssignmentService:
 @bp.post("/assignments/<int:assignment_id>/solution")
 @login_required
 def save_solution(assignment_id: int):
+    """Upload the official solution. Students see it only after it is published."""
     service = _managed(assignment_id)
     upload = request.files.get("file")
     service.save_solution(assignment_id, upload.filename if upload else "", upload)
@@ -270,6 +296,7 @@ def save_solution(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/solution/publish")
 @login_required
 def publish_solution(assignment_id: int):
+    """Publish the solution to students (this closes submission), or hide it again."""
     published = request.form.get("published") == "1"
     _managed(assignment_id).set_solution_published(assignment_id, published)
     flash("הפתרון פורסם לסטודנטים, וההגשה נסגרה" if published else "הפתרון הוסתר, וההגשה נפתחה שוב", "success")
@@ -279,6 +306,7 @@ def publish_solution(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/solution/delete")
 @login_required
 def delete_solution(assignment_id: int):
+    """Delete the official solution."""
     _managed(assignment_id).remove_solution(assignment_id)
     flash("הפתרון נמחק", "success")
     return redirect(url_for("assignments.show", assignment_id=assignment_id) + "#solution")
@@ -287,6 +315,7 @@ def delete_solution(assignment_id: int):
 @bp.get("/assignments/<int:assignment_id>/solution")
 @login_required
 def solution(assignment_id: int):
+    """The official solution: for students once published, for lecturers always."""
     service = _service()
     a = service.get(assignment_id)
     enrollments = EnrollmentService(get_db())
@@ -299,6 +328,7 @@ def solution(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/students/<int:student_id>/zero")
 @login_required
 def set_zero(assignment_id: int, student_id: int):
+    """Give a student 0 for not submitting, or take it back."""
     _managed(assignment_id).set_zero(assignment_id, student_id, request.form.get("on") == "1")
     return redirect(url_for("assignments.show", assignment_id=assignment_id) + f"#st-{student_id}")
 
@@ -306,6 +336,7 @@ def set_zero(assignment_id: int, student_id: int):
 @bp.post("/assignments/<int:assignment_id>/zero-missing")
 @login_required
 def zero_missing(assignment_id: int):
+    """Give 0 to every student who didn't submit."""
     count = _managed(assignment_id).zero_all_missing(assignment_id)
     flash(f"נרשם 0 ל-{count} סטודנטים שלא הגישו", "success")
     return redirect(url_for("assignments.show", assignment_id=assignment_id) + "#submissions")

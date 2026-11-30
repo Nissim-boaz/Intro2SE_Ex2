@@ -26,7 +26,7 @@ def test_create_poll_posts_chat_message(db, polls, people):
     view = ChatService(db, poll_reader=polls).list_messages(people["course"].id, people["s1"])[0]
     assert view["id"] == mid
     assert view["poll"]["question"] == "איזה נושא לחזור?"
-    assert [o["text"] for o in view["poll"]["options"]] == ["UML", "Design Patterns"]  # שורה ריקה נזרקת
+    assert [o["text"] for o in view["poll"]["options"]] == ["UML", "Design Patterns"]  # an empty answer is dropped
 
 
 def test_poll_validation(polls, people):
@@ -47,7 +47,7 @@ def test_one_vote_per_student_and_change(db, polls, people):
     polls.vote(pid, people["s1"], a)
     polls.vote(pid, people["s1"], a)
     assert polls.results(pid, people["s1"])["total"] == 1
-    polls.vote(pid, people["s1"], b)  # שינוי הצבעה
+    polls.vote(pid, people["s1"], b)  # changing the vote
     res = polls.results(pid, people["s1"])
     assert res["total"] == 1 and res["my_vote"] == b
     assert [o["votes"] for o in res["options"]] == [0, 1]

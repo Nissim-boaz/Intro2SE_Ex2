@@ -1,4 +1,4 @@
-"""הקלטות שיעור: העלאה, תמלול וסיכום ברקע."""
+"""Lesson recordings: upload, then transcription and summary in the background."""
 from __future__ import annotations
 
 import json
@@ -28,6 +28,8 @@ STATUS_LABELS = {
 
 @dataclass
 class Recording:
+    """A lesson recording with its transcript, summary, chapters and the lecturer's private feedback."""
+
     id: int
     course_id: int
     title: str
@@ -42,21 +44,21 @@ class Recording:
     created_at: str
     published: bool = False
     feedback_status: str = ""          # '' | pending | ready | failed
-    feedback: dict | None = None       # {overall, strengths, items} — רק למרצה הקורס
+    feedback: dict | None = None       # {overall, strengths, items}, only for the course's lecturer
     feedback_error: str = ""
     feedback_job: int = 0
     feedback_at: float = 0.0
     transcript_edited_at: float = 0.0
-    uploaded_by: int | None = None     # מי שהעלה. רק הוא מקבל את המשוב האישי
+    uploaded_by: int | None = None     # who uploaded it. Only they get the personal feedback
 
     @property
     def can_request_feedback(self) -> bool:
-        """משוב אחד להקלטה. משוב חדש מותר רק אם המרצה ערך את התמלול אחרי שהמשוב נכתב."""
+        """One feedback per recording. New feedback is allowed only if the lecturer edited the transcript after it was written."""
         if self.processing or not self.transcript or self.feedback_status == "pending":
             return False
         if self.feedback_status == "ready":
             return self.transcript_edited_at > self.feedback_at
-        return True  # עוד לא נוצר, נכשל או בוטל
+        return True  # not written yet, failed, or cancelled
 
     @property
     def status_label(self) -> str:
@@ -64,11 +66,12 @@ class Recording:
 
     @property
     def processing(self) -> bool:
+        """Still being transcribed or summarized."""
         return self.status in ("uploaded", "transcribing", "summarizing")
 
     @property
     def editable(self) -> bool:
-        """עורכים רק אחרי שהעיבוד נגמר, כדי שהסיכום האוטומטי לא ידרוס את התיקונים של המרצה."""
+        """Editing is allowed only after processing ends, so the automatic summary doesn't overwrite the lecturer's fixes."""
         return not self.processing
 
     @property
@@ -87,7 +90,7 @@ class Recording:
 
 
 def parse_clock(value: str) -> int:
-    """'75', '1:15' או '1:02:30' -> שניות."""
+    """'75', '1:15' or '1:02:30' -> seconds."""
     value = (value or "").strip()
     parts = value.split(":")
     try:
@@ -103,12 +106,15 @@ def parse_clock(value: str) -> int:
 
 
 class RecordingService:
+    """Recordings: upload, visibility, the lecturer's edits, and the background processing steps."""
+
     def __init__(self, db: sqlite3.Connection, files: FileStore):
         self.db = db
         self.files = files
 
     def create(self, course_id: int, title: str, filename: str, mime: str, upload,
                uploaded_by: int | None = None) -> Recording:
+        """Save the uploaded file and create the recording as a draft. Guesses the mime type if the browser didn't send one."""
         if not filename:
             raise ValidationError("בחר קובץ וידאו או אודיו")
         if not filename.lower().endswith(MEDIA_EXTENSIONS):
@@ -116,7 +122,7 @@ class RecordingService:
         rel = self.files.save_stream(f"recordings/{course_id}", filename, upload)
         if not mime.startswith(("video/", "audio/")):
             mime = "video/mp4" if filename.lower().endswith((".mp4", ".mov", ".m4v", ".webm", ".mkv")) else "audio/mpeg"
-        cur = self.db.execute(  # published=0: מתחיל כטיוטה שרק המרצה רואה
+        cur = self.db.execute(  # published=0: starts as a draft only the lecturer sees
             "INSERT INTO recordings (course_id, title, file_path, mime, published, uploaded_by) VALUES (?, ?, ?, ?, 0, ?)",
             (course_id, title.strip() or filename, rel, mime, uploaded_by),
         )
@@ -125,9 +131,11 @@ class RecordingService:
 
     @staticmethod
     def feedback_owner_ok(rec: Recording, user, enrollments) -> bool:
-        """המשוב האישי הוא ביקורת על מי שהעביר את השיעור, אז רק המרצה שהעלה את ההקלטה רואה אותו.
-        כשמי שהעלה כבר לא מרצה בקורס (מנהל מערכת העלה, הוסר מהקורס, או הקלטה ישנה בלי מעלה)
-        המשוב פתוח לכל מרצי הקורס, כדי שלא יישאר יתום. מנהל המערכת לא רואה אותו אף פעם."""
+        """The personal feedback is a review of whoever taught the lesson, so only the lecturer who uploaded the recording sees it.
+        When the uploader is no longer a lecturer in the course (an admin uploaded it, they were removed from the course,
+        or an old recording with no uploader), the feedback is open to all the course's lecturers, so it isn't left orphaned.
+        An admin never sees it.
+        """
         if enrollments.role_in(rec.course_id, user) != "lecturer":
             return False
         if rec.uploaded_by == user.id:
@@ -138,13 +146,14 @@ class RecordingService:
         return uploader is None or uploader["role"] != "lecturer"
 
     def get(self, recording_id: int) -> Recording:
+        """The recording, or NotFound."""
         row = self.db.execute("SELECT * FROM recordings WHERE id = ?", (recording_id,)).fetchone()
         if row is None:
             raise NotFound("ההקלטה לא נמצאה")
         return Recording.from_row(row)
 
     def list(self, course_id: int, include_drafts: bool = True) -> list[Recording]:
-        """סטודנטים מקבלים include_drafts=False ורואים רק הקלטות שפורסמו."""
+        """The course's recordings, newest first. Students get include_drafts=False and see only published ones."""
         sql = "SELECT * FROM recordings WHERE course_id = ?"
         if not include_drafts:
             sql += " AND published = 1"
@@ -152,7 +161,7 @@ class RecordingService:
         return [Recording.from_row(r) for r in rows]
 
     def get_visible(self, recording_id: int, can_manage: bool) -> Recording:
-        """טיוטה נראית כאילו לא קיימת עבור מי שלא מנהל את הקורס."""
+        """A draft looks as if it doesn't exist to someone who doesn't manage the course."""
         rec = self.get(recording_id)
         if not rec.published and not can_manage:
             raise NotFound("ההקלטה לא נמצאה")
@@ -160,30 +169,22 @@ class RecordingService:
 
     # ---------- publishing and editing (lecturer) ----------
     def set_published(self, recording_id: int, published: bool) -> None:
+        """Publish to students, or turn back into a draft."""
         self.get(recording_id)
         self._set(recording_id, published=1 if published else 0)
 
     def update_details(self, recording_id: int, title: str, summary: str,
                        key_points: list[str], chapters: list[tuple[str, str]]) -> Recording:
-        """chapters: זוגות של (זמן כטקסט, כותרת). זמן נכתב כמו 1:05 או 1:02:30."""
+        """Save the title, summary, key points and chapters.
+        chapters: pairs of (time as text, title). A time is written like 1:05 or 1:02:30.
+        """
         rec = self.get(recording_id)
         if not rec.editable:
             raise ValidationError("אפשר לערוך אחרי שהתמלול והסיכום מסתיימים")
         title = (title or "").strip()
         if not title:
             raise ValidationError("צריך לתת להקלטה שם")
-        cleaned_chapters = []
-        for raw_time, raw_title in chapters:
-            raw_time, raw_title = (raw_time or "").strip(), (raw_title or "").strip()
-            if not raw_time and not raw_title:
-                continue  # שורה ריקה שנשארה בטופס
-            if not raw_title:
-                raise ValidationError(f"לפרק שמתחיל ב-{raw_time} חסרה כותרת")
-            cleaned_chapters.append({"start": parse_clock(raw_time), "title": raw_title})
-        cleaned_chapters.sort(key=lambda c: c["start"])
-        starts = [c["start"] for c in cleaned_chapters]
-        if len(set(starts)) != len(starts):
-            raise ValidationError("יש שני פרקים שמתחילים באותו זמן")
+        cleaned_chapters = self._clean_chapters(chapters)
         self._set(
             recording_id,
             title=title,
@@ -193,14 +194,32 @@ class RecordingService:
         )
         return self.get(recording_id)
 
+    @staticmethod
+    def _clean_chapters(chapters: list[tuple[str, str]]) -> list[dict]:
+        """The lecturer's chapters as [{start, title}] sorted by time. Empty rows are skipped;
+        a chapter without a title, a bad time, or two chapters at the same time are refused."""
+        cleaned = []
+        for raw_time, raw_title in chapters:
+            raw_time, raw_title = (raw_time or "").strip(), (raw_title or "").strip()
+            if not raw_time and not raw_title:
+                continue  # an empty row left in the form
+            if not raw_title:
+                raise ValidationError(f"לפרק שמתחיל ב-{raw_time} חסרה כותרת")
+            cleaned.append({"start": parse_clock(raw_time), "title": raw_title})
+        cleaned.sort(key=lambda c: c["start"])
+        starts = [c["start"] for c in cleaned]
+        if len(set(starts)) != len(starts):
+            raise ValidationError("יש שני פרקים שמתחילים באותו זמן")
+        return cleaned
+
     # ---------- private feedback for the lecturer ----------
     def request_feedback(self, recording_id: int) -> int:
-        """מסמן שהמרצה ביקש משוב ומחזיר מספר בקשה. הכתיבה עצמה רצה ברקע (write_feedback)."""
+        """Mark that the lecturer asked for feedback and return a job number. The writing itself runs in the background (write_feedback)."""
         rec = self.get(recording_id)
         if rec.processing or not rec.transcript:
             raise ValidationError("אפשר לבקש משוב אחרי שהתמלול מסתיים")
         if rec.feedback_status == "pending":
-            return rec.feedback_job  # לחיצה כפולה: לא פותחים בקשה שנייה
+            return rec.feedback_job  # a double click: don't open a second request
         if not rec.can_request_feedback:
             raise ValidationError("כבר יש משוב להקלטה הזו. אחרי שתערוך ותשמור את התמלול אפשר לכתוב משוב חדש")
         job = rec.feedback_job + 1
@@ -208,7 +227,7 @@ class RecordingService:
         return job
 
     def cancel_feedback(self, recording_id: int) -> None:
-        """ביטול בזמן הכתיבה. אם כבר היה משוב קודם, חוזרים אליו. התוצאה של הבקשה שבוטלה תיזרק."""
+        """Cancel while writing. If there was earlier feedback, go back to it. The cancelled job's result will be thrown away."""
         rec = self.get(recording_id)
         if rec.feedback_status != "pending":
             return
@@ -216,11 +235,15 @@ class RecordingService:
         self._set(recording_id, feedback_status=previous, feedback_job=rec.feedback_job + 1)
 
     def pending_feedback_ids(self) -> list[tuple[int, int]]:
+        """(recording id, job number) of every feedback still waiting to be written."""
         rows = self.db.execute("SELECT id, feedback_job FROM recordings WHERE feedback_status = 'pending' ORDER BY id")
         return [(r["id"], r["feedback_job"]) for r in rows]
 
     def write_feedback(self, recording_id: int, writer, job: int | None = None) -> Recording:
-        """job: מספר הבקשה. אם בינתיים המרצה ביטל (או ביקש שוב), התוצאה הזו כבר לא רלוונטית ונזרקת."""
+        """Write the feedback (in the background thread) and save it.
+        job: the request number. If the lecturer cancelled (or asked again) in the meantime, this result is no longer
+        relevant and is thrown away.
+        """
         rec = self.get(recording_id)
         job = rec.feedback_job if job is None else job
         try:
@@ -233,7 +256,7 @@ class RecordingService:
                 feedback_error="",
                 feedback_at=time.time(),
             )
-        except Exception as err:  # LLMError, רשת: לא נשאיר את המשוב תקוע ב״כותב״
+        except Exception as err:  # LLMError, network: don't leave the feedback stuck on "writing"
             log.exception("feedback for recording %s failed", recording_id)
             fields = dict(feedback_status="failed", feedback_error=str(err)[:500])
         current = self.get(recording_id)
@@ -242,7 +265,7 @@ class RecordingService:
         return self.get(recording_id)
 
     def update_transcript(self, recording_id: int, texts: list[str]) -> Recording:
-        """מחליף רק את הטקסט של כל קטע. הזמנים נשארים כמו שהתמלול קבע, כדי שהקפיצה בנגן תמשיך לעבוד."""
+        """Replace only the text of each segment. The times stay as the transcription set them, so jumping in the player keeps working."""
         rec = self.get(recording_id)
         if not rec.editable:
             raise ValidationError("אפשר לערוך אחרי שהתמלול והסיכום מסתיימים")
@@ -250,46 +273,47 @@ class RecordingService:
             raise ValidationError("התמלול השתנה בזמן העריכה. רענן את העמוד ונסה שוב")
         segments = [dict(seg, text=(text or "").strip()) for seg, text in zip(rec.transcript, texts)]
         if segments == rec.transcript:
-            return rec  # שמירה בלי שינוי בתמלול לא פותחת משוב חדש
+            return rec  # saving without a change to the transcript doesn't allow new feedback
         self._set(recording_id, transcript_json=json.dumps(segments, ensure_ascii=False),
                   transcript_edited_at=time.time())
         return self.get(recording_id)
 
     def pending_ids(self) -> list[int]:
+        """Recordings that still need processing."""
         rows = self.db.execute(
             "SELECT id FROM recordings WHERE status IN ('uploaded', 'transcribing', 'summarizing') ORDER BY id"
         )
         return [r["id"] for r in rows]
 
     def delete(self, recording_id: int) -> None:
+        """Delete the recording and its file."""
         rec = self.get(recording_id)
         self.db.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
         self.db.commit()
         self.files.delete(rec.file_path)
 
     def retry(self, recording_id: int) -> None:
+        """Queue a failed recording again."""
         rec = self.get(recording_id)
         if rec.status != "failed":
             raise ValidationError("אפשר לנסות שוב רק הקלטה שנכשלה")
         self._set(recording_id, status="uploaded", error="")
 
     def _set(self, recording_id: int, **fields) -> None:
+        """Update some columns of a recording and commit."""
         cols = ", ".join(f"{k} = ?" for k in fields)
         self.db.execute(f"UPDATE recordings SET {cols} WHERE id = ?", (*fields.values(), recording_id))
         self.db.commit()
 
     def process(self, recording_id: int, transcriber: Transcriber, summarizer: LessonSummarizer) -> Recording:
-        """התמלול נשמר גם אם הסיכום נכשל, כך שבניסיון חוזר מסכמים בלי לתמלל שוב."""
+        """Transcribe (if there is no transcript yet), then summarize. Any error marks the recording as failed.
+        The transcript is saved even if the summary fails, so a retry summarizes without transcribing again.
+        """
         rec = self.get(recording_id)
         segments = [Segment(**s) for s in rec.transcript]
         try:
             if not segments:
-                self._set(recording_id, status="transcribing")
-                course = self.db.execute("SELECT name FROM courses WHERE id = ?", (rec.course_id,)).fetchone()
-                hint = transcription_hint(course["name"] if course else "")
-                segments = transcriber.transcribe(str(self.files.path(rec.file_path)), hint=hint)
-                self._set(recording_id, transcript_json=json.dumps(
-                    [{"start": s.start, "end": s.end, "text": s.text} for s in segments], ensure_ascii=False))
+                segments = self._transcribe(rec, transcriber)
             self._set(recording_id, status="summarizing")
             result = summarizer.summarize(segments)
             self._set(
@@ -303,31 +327,42 @@ class RecordingService:
         except (LLMError, RuntimeError, OSError) as err:
             log.exception("recording %s failed", recording_id)
             self._set(recording_id, status="failed", error=str(err)[:500])
-        except Exception as err:  # לא נשאיר הקלטה תקועה ב״בתמלול״
+        except Exception as err:  # don't leave a recording stuck on "transcribing"
             log.exception("recording %s failed", recording_id)
             self._set(recording_id, status="failed", error=f"שגיאה לא צפויה: {err}"[:500])
         return self.get(recording_id)
 
+    def _transcribe(self, rec: Recording, transcriber: Transcriber) -> list[Segment]:
+        """Transcribe the file with the course name as a hint, and save the transcript."""
+        self._set(rec.id, status="transcribing")
+        course = self.db.execute("SELECT name FROM courses WHERE id = ?", (rec.course_id,)).fetchone()
+        hint = transcription_hint(course["name"] if course else "")
+        segments = transcriber.transcribe(str(self.files.path(rec.file_path)), hint=hint)
+        self._set(rec.id, transcript_json=json.dumps(
+            [{"start": s.start, "end": s.end, "text": s.text} for s in segments], ensure_ascii=False))
+        return segments
+
 
 class BackgroundJobRunner:
-    """Thread יחיד שמעבד את העבודות לפי הסדר. מודל ה-Whisper נטען פעם אחת ונשאר בזיכרון.
+    """A single thread that handles the jobs in order. The Whisper model is loaded once and stays in memory.
 
-    שני סוגי עבודות: ("process", id) לתמלול וסיכום, ו-("feedback", id) למשוב האישי למרצה.
+    Two kinds of jobs: ("process", id) for transcription and summary, and ("feedback", id, job) for the lecturer's feedback.
     """
 
     def __init__(self, db_path: str, files: FileStore, transcriber: Transcriber, provider_factory):
         self.db_path = db_path
         self.files = files
         self.transcriber = transcriber
-        self.provider_factory = provider_factory  # נבנה מחדש לכל עבודה, כדי לקלוט key חדש מ-.env
+        self.provider_factory = provider_factory  # built again for each job, to pick up a new key from .env
         self.jobs: "queue.Queue[tuple]" = queue.Queue()
         self.thread = threading.Thread(target=self._run, name="recordings", daemon=True)
 
     def start(self) -> None:
+        """Queue what was left from the previous run, then start the thread."""
         from ..db import connect
 
         conn = connect(self.db_path)
-        try:  # מה שנשאר מהרצה קודמת
+        try:  # what was left from the previous run
             service = RecordingService(conn, self.files)
             for rid in service.pending_ids():
                 self.jobs.put(("process", rid, None))
@@ -338,12 +373,15 @@ class BackgroundJobRunner:
         self.thread.start()
 
     def enqueue(self, recording_id: int) -> None:
+        """Queue a recording for transcription and summary."""
         self.jobs.put(("process", recording_id, None))
 
     def enqueue_feedback(self, recording_id: int, job: int) -> None:
+        """Queue the writing of feedback."""
         self.jobs.put(("feedback", recording_id, job))
 
     def _run(self) -> None:
+        """The thread's loop: take the next job and run it with its own DB connection."""
         from ..db import connect
         from .llm import LessonFeedbackWriter
 
@@ -367,7 +405,7 @@ class BackgroundJobRunner:
 
 
 class _FailingProvider:
-    """כשאין GEMINI_API_KEY: כל ניסיון מחזיר את אותה הודעה ברורה."""
+    """When there is no GEMINI_API_KEY: every try returns the same clear message."""
 
     def __init__(self, message: str):
         self.message = message
@@ -377,7 +415,7 @@ class _FailingProvider:
 
 
 def start_runner(app) -> None:
-    """נקרא מ-create_app. ב-debug reloader רק התהליך הפנימי מריץ את ה-thread."""
+    """Called from create_app. Under the debug reloader, only the inner process runs the thread."""
     import os
 
     debug = app.debug or os.environ.get("FLASK_DEBUG") == "1"

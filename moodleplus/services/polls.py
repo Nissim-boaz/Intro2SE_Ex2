@@ -1,7 +1,7 @@
-"""סקרים בצ׳אט: המרצה יוצר, כל סטודנט מצביע פעם אחת ויכול לשנות.
+"""Polls in the chat: the lecturer creates one, each student votes once and can change their vote.
 
-המרצה בוחר ביצירה אם הסקר אנונימי (ברירת המחדל): בסקר אנונימי כולם רואים רק ספירות.
-בסקר גלוי כולם רואים גם מי הצביע לכל תשובה, כמו בוואטסאפ.
+When creating it, the lecturer chooses whether the poll is anonymous (the default): in an anonymous poll everyone sees
+only counts. In an open poll everyone also sees who voted for each answer, like in WhatsApp.
 """
 import sqlite3
 
@@ -13,11 +13,13 @@ MAX_OPTIONS = 6
 
 
 class PollService:
+    """Creating polls, voting, and the results."""
+
     def __init__(self, db: sqlite3.Connection):
         self.db = db
 
     def create(self, course_id: int, creator: User, question: str, options: list[str], anonymous: bool = True) -> int:
-        """יוצר סקר ושולח אותו כהודעה בצ׳אט. מחזיר את מזהה ההודעה."""
+        """Create a poll (2 to MAX_OPTIONS different answers) and post it as a chat message. Returns the message id."""
         question = (question or "").strip()
         options = [o.strip() for o in options if o and o.strip()]
         if not question:
@@ -41,13 +43,14 @@ class PollService:
         return ChatService(self.db).send(course_id, creator, "", poll_id=poll_id)
 
     def get(self, poll_id: int):
+        """The poll's row, or NotFound."""
         row = self.db.execute("SELECT * FROM polls WHERE id = ?", (poll_id,)).fetchone()
         if row is None:
             raise NotFound("הסקר לא נמצא")
         return row
 
     def vote(self, poll_id: int, user: User, option_id: int) -> None:
-        """הצבעה אחת לכל משתמש. הצבעה חוזרת מחליפה את הקודמת. כל חבר בקורס מצביע, חוץ ממי שיצר את הסקר."""
+        """One vote per user; voting again replaces the previous vote. Every course member votes, except the poll's creator."""
         if self.get(poll_id)["created_by"] == user.id:
             raise ValidationError("מי שיצר את הסקר לא מצביע בו")
         option = self.db.execute(
@@ -64,8 +67,10 @@ class PollService:
         self.db.commit()
 
     def results(self, poll_id: int, viewer: User) -> dict:
-        """בסקר אנונימי: רק ספירות, ואף אחד (גם לא המרצה) לא מקבל מי הצביע למה.
-        בסקר גלוי: גם שמות המצביעים לכל תשובה."""
+        """The counts for each answer, the viewer's vote, and whether they can vote.
+        Anonymous poll: only counts, and nobody (not even the lecturer) gets who voted for what.
+        Open poll: also the voters' names for each answer.
+        """
         poll = self.get(poll_id)
         anonymous = bool(poll["anonymous"])
         options = self.db.execute(
@@ -99,6 +104,7 @@ class PollService:
         return result
 
     def _touch(self, poll_id: int) -> None:
+        """Mark the poll's chat message as changed, so the next chat poll sends the new results to everyone."""
         row = self.db.execute("SELECT id FROM messages WHERE poll_id = ?", (poll_id,)).fetchone()
         if row:
             touch_message(self.db, row["id"])

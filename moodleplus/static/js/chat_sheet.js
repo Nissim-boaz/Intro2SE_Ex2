@@ -9,6 +9,7 @@
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let sheet = null, frame = null, ready = false, open = false, pendingHash = "";
 
+  // Create the hidden sheet with the chat in an iframe (once).
   function build() {
     if (sheet) return;
     sheet = document.createElement("div");
@@ -20,6 +21,7 @@
   }
   const post = (type) => { if (ready && frame.contentWindow) frame.contentWindow.postMessage({ type }, location.origin); };
 
+  // Slide the chat in. push: also put the chat's address in the history, so "back" closes it.
   function show(push) {
     build();
     if (open) return;
@@ -31,6 +33,7 @@
     post("chat:open");
     setTimeout(() => frame.focus(), reduce ? 0 : 320);
   }
+  // Slide the chat away and update the unread count on the tab.
   function hide() {
     if (!open) return;
     open = false;
@@ -67,6 +70,7 @@
     else if (type === "chat:tab") { pendingHash = hash || ""; leave(); }
   });
 
+  // Update the red unread count on the chat tab.
   async function refreshBadge() {
     try {
       const d = await Model.api(link.dataset.unreadUrl);

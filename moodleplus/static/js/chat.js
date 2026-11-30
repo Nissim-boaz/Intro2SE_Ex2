@@ -39,6 +39,7 @@
   // ---------- rendering ----------
   const fmtTime = (ts) => new Date(ts * 1000).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 
+  // "היום 14:05" for today, otherwise the date and the time.
   function fmtWhen(ts) {
     const d = new Date(ts * 1000);
     const today = new Date();
@@ -54,18 +55,21 @@
     if (receipts.audience && read >= receipts.audience) return "read-all";
     return read > 0 ? "read-some" : "sent";
   }
+  // The ticks after my own message's time.
   function ticksHtml(m) {
     if (!m.mine || m.deleted) return "";
     const state = tickState(m);
     const label = { sent: "נשלחה", "read-some": "חלק מהקורס קרא", "read-all": "כולם קראו" }[state];
     return `<span class="ticks ${state}" data-ticks="${m.id}" role="img" aria-label="${label}" title="${label}">${tickSvg(state)}</span>`;
   }
+  // One tick or two, as an inline SVG.
   function tickSvg(state) {
     const one = '<path d="M1.6 6.3 4.7 9.3 10.8 1.9"/>';
     const two = '<path d="M1.2 6.3 4.3 9.3 10.4 1.9"/><path d="M7.6 8.6 8.3 9.3 14.4 1.9"/>';
     return `<svg viewBox="0 0 16 11" width="17" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${state === "sent" ? one : two}</svg>`;
   }
 
+  // A poll inside a message: the question, a button per answer with its votes and bar, and who voted (if open).
   function renderPoll(p) {
     const total = p.total || 0;
     const canVote = p.can_vote; // everyone in the course, except whoever created the poll
@@ -94,17 +98,19 @@
       </div>`;
   }
 
+  // The sender line: the name (and a lecturer badge) on others' messages, "sent as anonymous" on my own.
+  function senderHtml(m) {
+    if (m.mine) return m.anonymous && !m.deleted ? `<div class="who who-anon">נשלח כאנונימי</div>` : "";
+    const badge = m.sender_is_lecturer ? ' <span class="who-badge">מרצה</span>' : "";
+    return `<div class="who${m.anonymous ? " who-anon" : ""}">${esc(m.sender_name)}${badge}</div>`;
+  }
+  const PIN_HTML = `<span class="msg-pin" title="הודעה נעוצה" aria-label="נעוצה"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M15.5 3.5 20.5 8.5l-2.2.8-3.4 3.4.4 4.6-1.8 1.8-3.9-3.9L5 20l-1-1 4.8-4.6-3.9-3.9 1.8-1.8 4.6.4 3.4-3.4Z" fill="currentColor"/></svg></span>`;
+  const STAR_HTML = `<span class="msg-star" title="מסומנת בכוכב" aria-label="מסומנת בכוכב">★</span>`;
+
+  // The HTML of one message: a deleted placeholder, or the bubble with its parts and the reactions under it.
   function renderMessage(m) {
-    const who = m.mine
-      ? (m.anonymous && !m.deleted ? `<div class="who who-anon">נשלח כאנונימי</div>` : "")
-      : `<div class="who${m.anonymous ? " who-anon" : ""}">${esc(m.sender_name)}${m.sender_is_lecturer ? ' <span class="who-badge">מרצה</span>' : ""}</div>`;
-    const pin = m.pinned
-      ? `<span class="msg-pin" title="הודעה נעוצה" aria-label="נעוצה"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M15.5 3.5 20.5 8.5l-2.2.8-3.4 3.4.4 4.6-1.8 1.8-3.9-3.9L5 20l-1-1 4.8-4.6-3.9-3.9 1.8-1.8 4.6.4 3.4-3.4Z" fill="currentColor"/></svg></span>`
-      : "";
-    const star = m.starred
-      ? `<span class="msg-star" title="מסומנת בכוכב" aria-label="מסומנת בכוכב">★</span>`
-      : "";
-    const meta = `<span class="meta">${star}${pin}<span class="time">${fmtTime(m.created_at)}</span>${ticksHtml(m)}</span>`;
+    const who = senderHtml(m);
+    const meta = `<span class="meta">${m.starred ? STAR_HTML : ""}${m.pinned ? PIN_HTML : ""}<span class="time">${fmtTime(m.created_at)}</span>${ticksHtml(m)}</span>`;
 
     if (m.deleted) {
       return `<div class="msg ${m.mine ? "mine" : "theirs"} deleted" id="msg-${m.id}" data-id="${m.id}">
@@ -134,6 +140,7 @@
       </div>`;
   }
 
+  // Add a message, or replace it if it is already on screen (an edit, a new reaction, a vote).
   function upsert(m) {
     messages.set(m.id, m);
     const html = renderMessage(m);
@@ -147,6 +154,7 @@
 
   // ---------- day separators: היום / אתמול / weekday / full date, like WhatsApp ----------
   const dayKey = (ts) => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+  // The text of a day divider: היום, אתמול, the weekday in the last week, otherwise the date.
   function dayLabel(ts) {
     const d = new Date(ts * 1000);
     const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -170,6 +178,7 @@
   }
   scroller.addEventListener("scroll", syncStuckDays, { passive: true });
 
+  // Put a day divider before the first message of each day.
   function renderDays() {
     list.querySelectorAll(".day-divider").forEach((el) => el.remove());
     let last = null;
@@ -185,6 +194,7 @@
     syncStuckDays();
   }
 
+  // Redraw only the ticks that changed (the read counts come with every poll).
   function updateTicks() {
     list.querySelectorAll("[data-ticks]").forEach((el) => {
       const m = messages.get(Number(el.dataset.ticks));
@@ -206,6 +216,7 @@
     markRead();
   }, { threshold: 0.3 }).observe(scroller);
 
+  // Tell the server everything loaded so far was read, while the chat is actually on screen.
   async function markRead() {
     if (!active || !chatVisible || document.hidden || !messages.size) return;
     const maxId = Math.max(...messages.keys());
@@ -249,6 +260,7 @@
 
   // ---------- composer ----------
   const sendBtn = document.getElementById("chat-send");
+  // The text box grows with the message, up to 140px.
   function autosize() {
     input.style.height = "auto";
     input.style.height = Math.min(140, input.scrollHeight) + "px";
@@ -279,17 +291,21 @@
   const emojiToggle = document.getElementById("emoji-toggle");
   let caret = 0;
 
+  // The emojis this browser used most recently.
   function recent() {
     try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch (_) { return []; }
   }
+  // Move an emoji to the front of the recent list.
   function remember(e) {
     const list = [e, ...recent().filter((x) => x !== e)].slice(0, 24);
     try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (_) {}
   }
+  // The emoji keyboard's groups, with "recently used" first when there are any.
   function groups() {
     const r = recent();
     return (r.length ? [["🕘", "בשימוש לאחרונה", r.join(" ")]] : []).concat(EMOJI);
   }
+  // Show one group of the emoji keyboard.
   function showGroup(i) {
     const g = groups();
     tabs.querySelectorAll("button").forEach((b, j) => b.setAttribute("aria-selected", String(j === i)));
@@ -297,6 +313,7 @@
       g[i][2].split(" ").map((e) => `<button type="button" data-insert="${e}" aria-label="${e}">${e}</button>`).join("");
     grid.scrollTop = 0;
   }
+  // Open the emoji keyboard under the text box.
   function openPanel() {
     tabs.innerHTML = groups().map((g, i) => `<button type="button" role="tab" data-tab="${i}" title="${g[1]}" aria-label="${g[1]}">${g[0]}</button>`).join("");
     showGroup(0);
@@ -304,6 +321,7 @@
     emojiToggle.setAttribute("aria-expanded", "true");
     emojiToggle.classList.add("on");
   }
+  // Close the emoji keyboard.
   function closePanel() {
     panel.hidden = true;
     emojiToggle.setAttribute("aria-expanded", "false");
@@ -353,6 +371,7 @@
     });
   }
 
+  // Start replying to message m (shows the quote above the text box), or cancel with null.
   function setReply(m) {
     replyTo = m ? m.id : null;
     const box = document.getElementById("composer-reply");
@@ -394,6 +413,7 @@
   const RECENT_REACT_KEY = "moodleplus.recentReactions";
   const isPhone = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
 
+  // The six reactions to offer: my current one first, then the recently used, then the defaults.
   function recentReactions(mine) {
     let saved = [];
     try { saved = JSON.parse(localStorage.getItem(RECENT_REACT_KEY)) || []; } catch (_) {}
@@ -404,6 +424,7 @@
     }
     return list;
   }
+  // Move a reaction to the front of this browser's recent reactions.
   function rememberReaction(e) {
     let saved = [];
     try { saved = JSON.parse(localStorage.getItem(RECENT_REACT_KEY)) || []; } catch (_) {}
@@ -413,12 +434,14 @@
     `<button type="button" class="react-more" ${attr} aria-label="אימוג׳י אחר" title="אימוג׳י אחר">
        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
      </button>`;
+  // The emoji row above a message, with "+" for any other emoji.
   function renderBar(mine) {
     bar.innerHTML = recentReactions(mine)
       .map((e) => `<button type="button" data-emoji="${e}" aria-label="הגב ${e}" class="${e === mine ? "active" : ""}">${e}</button>`)
       .join("") + plusButton("data-react-more");
   }
 
+  // Add, change or remove my reaction, and update the message right away.
   async function react(id, emoji) {
     try {
       const d = await Model.api(`/api/messages/${id}/reactions`, { json: { emoji } });
@@ -436,6 +459,7 @@
   const reactGrid = document.getElementById("reaction-grid");
   let pickFor = null;
   let pickDone = null;
+  // Show one group of the full emoji picker for reactions.
   function showReactGroup(i) {
     const g = EMOJI[i];
     reactTabs.querySelectorAll("button").forEach((b, j) => b.setAttribute("aria-selected", String(j === i)));
@@ -443,6 +467,7 @@
       g[2].split(" ").map((e) => `<button type="button" data-pick="${e}" aria-label="${e}">${e}</button>`).join("");
     reactGrid.scrollTop = 0;
   }
+  // The full emoji picker for a reaction (computer). done() runs after picking.
   function openReactPicker(id, anchorEl, done) {
     pickFor = id;
     pickDone = done || null;
@@ -456,6 +481,7 @@
     if (top < 4) top = Math.min(a.bottom - host.top + 6, host.height - h - 4);
     reactPicker.style.top = Math.max(4, top) + "px";
   }
+  // Close the reaction picker.
   function closeReactPicker() { reactPicker.hidden = true; pickFor = null; pickDone = null; }
   reactTabs.addEventListener("click", (e) => {
     const b = e.target.closest("[data-rtab]");
@@ -477,6 +503,7 @@
   const nativeInput = document.getElementById("native-emoji");
   let nativeFor = null;
   let nativeDone = null;
+  // On a phone, "+" opens the phone's own emoji keyboard through a hidden text box.
   function openNativeKeyboard(id, done) {
     nativeFor = id;
     nativeDone = done || null;
@@ -484,6 +511,7 @@
     nativeInput.focus();   // must run inside the tap itself, or iOS will not open the keyboard
     Model.toast("בחר אימוג׳י מהמקלדת (כפתור הסמיילי במקלדת)");
   }
+  // The first emoji in what was typed (one emoji may be several characters), or null.
   function firstEmoji(text) {
     const parts = window.Intl && Intl.Segmenter
       ? [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)].map((s) => s.segment)
@@ -502,11 +530,13 @@
   });
   nativeInput.addEventListener("blur", () => { nativeFor = null; nativeDone = null; });
 
+  // "+" in the emoji row: the phone keyboard on a phone, the picker on a computer.
   function moreReactions(id, anchorEl, done) {
     if (isPhone) openNativeKeyboard(id, done);
     else openReactPicker(id, anchorEl, done);
   }
 
+  // Open the popover over a message: the emoji row, the menu, or both.
   function openPop(msgEl, { react, menuOpen }) {
     const m = messages.get(Number(msgEl.dataset.id));
     if (!m || m.deleted) return;
@@ -525,6 +555,7 @@
     msgEl.classList.add("active");
     placePop();
   }
+  // Position the popover next to the message, inside the screen.
   function placePop() {
     // look the message up again: polling may have re-rendered it since the popover opened
     const msgEl = popFor === null ? null : document.getElementById("msg-" + popFor);
@@ -540,6 +571,7 @@
     pop.style.right = isMine ? "auto" : "12px";
     pop.classList.toggle("align-left", isMine);
   }
+  // Close the popover.
   function closePop() {
     pop.hidden = true;
     list.querySelectorAll(".msg.active").forEach((el) => el.classList.remove("active"));
@@ -624,6 +656,7 @@
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
   scroller.addEventListener("scroll", closePop, { passive: true });
 
+  // "Message info": who read my message and when, and how many haven't yet.
   async function showInfo(m) {
     try {
       const d = await Model.api(`/api/messages/${m.id}/info`);
@@ -704,6 +737,7 @@
   let searchTimer = null;
   let searchSeq = 0;
 
+  // Escape the text and mark every match of q.
   function highlight(text, q) {
     const safe = esc(text);
     if (!q) return safe;
@@ -717,12 +751,14 @@
     return "…" + text.slice(i - 30, i - 30 + 140);
   }
 
+  // Show the search bar in the header.
   function openSearch() {
     if (!searchBar) return;
     searchBar.hidden = false;
     searchBar.closest(".chat-bar").classList.add("searching");
     searchInput.focus();
   }
+  // Hide the search bar and its results (also the starred list).
   function closeSearch() {
     starredOpen = false;
     if (!searchBar) return;
@@ -733,6 +769,7 @@
     searchResults.innerHTML = "";
   }
 
+  // Search on the server as the user types. An older answer that arrives late is ignored.
   async function runSearch() {
     const q = searchInput.value.trim();
     const seq = ++searchSeq;
@@ -752,6 +789,7 @@
     } catch (err) { Model.toast(err.message, "error"); }
   }
 
+  // Scroll to a message and flash it. If it is older than what is loaded, load from it onward first.
   async function jumpTo(id) {
     if (!document.getElementById("msg-" + id)) {
       // older than what is loaded: fetch from that message onward
@@ -785,6 +823,7 @@
   const pinnedBar = document.getElementById("pinned-bar");
   let pinnedList = [];
   let pinnedIndex = 0;
+  // The pinned bar: one pinned message at a time; tapping it jumps there and shows the next.
   function renderPinned(list) {
     const ids = list.map((p) => p.id).join(",");
     if (ids !== pinnedList.map((p) => p.id).join(",")) pinnedIndex = 0; // the set changed: start from the newest
@@ -812,6 +851,7 @@
   const composer = document.getElementById("composer");
   const muteBtn = document.getElementById("chat-mute");
   let locked = root.dataset.locked === "1";
+  // Show or hide the "muted" bar. For a student, a muted chat also disables the text box.
   function applyLock(value) {
     if (value === locked && lockedBar.hidden === !value) return;
     locked = value;
@@ -839,6 +879,7 @@
 
   // ---------- "who reacted" dialog: also lets you change or remove your own reaction ----------
   let whoFor = null;
+  // Fill the "who reacted" dialog, with a row to change or remove my own reaction.
   async function fillWho() {
     try {
       const d = await Model.api(`/api/messages/${whoFor}/reactions`);
@@ -878,6 +919,7 @@
   if (pollForm) {
     const box = document.getElementById("poll-options");
     const MAX = 6;
+    // Add an answer field (up to MAX).
     function addRow() {
       const n = box.querySelectorAll("input").length;
       if (n >= MAX) return;
@@ -890,12 +932,14 @@
     }
     const anonToggle = document.getElementById("poll-anonymous");
     const anonHint = document.getElementById("poll-anon-hint");
+    // Explain what anonymous or open means for this poll.
     function syncAnonHint() {
       anonHint.textContent = anonToggle.checked
         ? "כולם יראו רק כמה הצביעו לכל תשובה, בלי שמות."
         : "כולם יוכלו לראות מי הצביע לכל תשובה.";
     }
     anonToggle.addEventListener("change", syncAnonHint);
+    // Empty the form for the next poll: two empty answers, anonymous on.
     function reset() {
       box.querySelectorAll("input").forEach((i) => i.remove());
       addRow(); addRow();
@@ -929,12 +973,14 @@
   const jumpBtn = document.getElementById("jump-latest");
   const jumpCount = document.getElementById("jump-count");
   let unseenNew = 0;
+  // Count new messages that arrived while reading older ones, on the round arrow.
   function noteNew(n) {
     if (!n) return;
     unseenNew += n;
     jumpCount.textContent = unseenNew > 99 ? "99+" : String(unseenNew);
     jumpCount.hidden = false;
   }
+  // Show the round arrow only when far from the bottom; at the bottom, the new count resets.
   function syncJump() {
     const far = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 320;
     jumpBtn.hidden = !far;
@@ -962,6 +1008,7 @@
 
   // ---------- starred messages: your own bookmarks, in the same panel as search results ----------
   let starredOpen = false;
+  // Show my starred messages in the search results panel.
   async function showStarred() {
     try {
       const d = await Model.api(root.dataset.starredUrl);
@@ -999,6 +1046,7 @@
   const photoTile = document.getElementById("photo-tile");
   let pick = null;  // { wall, bubble, file, photo, reset }
 
+  // Mark the chosen wallpaper and colour, and show them in the preview.
   function markSwatches() {
     document.querySelectorAll("[data-wall-choice]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.wallChoice === pick.wall)));
     document.querySelectorAll("[data-bubble-choice]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.bubbleChoice === pick.bubble)));
@@ -1008,6 +1056,7 @@
     const changed = pick.wall !== root.dataset.wall || pick.bubble !== root.dataset.bubble || !!pick.file;
     applyBtn.disabled = !changed;
   }
+  // Ask "only this chat or all my chats?" in place of the dialog's buttons.
   function askScope(on, question) {
     scopeAsk.hidden = !on;
     themeActions.hidden = on;
@@ -1016,6 +1065,7 @@
       scopeAsk.querySelector('[data-scope="here"]').focus();
     }
   }
+  // Open the look dialog with the current choices. Nothing changes until the user saves.
   function openTheme() {
     if (!themeDialog) return;
     pick = { wall: root.dataset.wall, bubble: root.dataset.bubble, file: null, photo: "", reset: false };

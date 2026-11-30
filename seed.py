@@ -1,7 +1,7 @@
-"""נתוני דמו: python seed.py --reset
+"""Demo data: python seed.py --reset
 
-יוצר אדמין, מרצה, את כל הסטודנטים מ-data/students.csv, קורס עם תכנים,
-שיעור קודם עם נוכחות, מטלות עם הגשות, הודעות בצ׳אט וסקר.
+Creates an admin, a lecturer, all the students from data/students.csv, a course with content,
+a past lesson with attendance, assignments with submissions, chat messages and a poll.
 """
 import argparse
 import random
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()  # לפני ה-import של Config, כדי שיקרא את הערכים מ-.env
+load_dotenv()  # before importing Config, so it reads the values from .env
 
 from moodleplus.config import Config  # noqa: E402
 from moodleplus.db import connect, init_schema
@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent
 
 
 def seed(db_path: str, reset: bool) -> None:
+    """Fill the DB with demo data. reset=True deletes the DB first. Does nothing if the demo data already exists."""
     if reset:
         for suffix in ("", "-wal", "-shm"):
             Path(db_path + suffix).unlink(missing_ok=True)
@@ -53,13 +54,7 @@ def seed(db_path: str, reset: bool) -> None:
     enroll.enroll_many(oop.id, [lecturer] + students)
     enroll.enroll_many(other.id, [lecturer] + students[:30])
 
-    content = ContentService(db, FileStore(Config.UPLOAD_DIR))
-    content.add(oop.id, "text", title="ברוכים הבאים",
-                body="שיעורים בימי ראשון 10:00 עד 13:00 בבניין 3.\nשעות קבלה: יום שני 12:00, בתיאום מראש במייל.")
-    content.add(oop.id, "link", title="סילבוס הקורס", url="https://www.ariel.ac.il", body="נושאים, ציון ומועדים")
-    content.add(oop.id, "file", title="מצגת שיעור 1: מבוא ל-UML", file_name="lesson1_uml.txt",
-                file_data="מצגת לדוגמה. כאן תהיה המצגת האמיתית.".encode("utf-8"))
-
+    _seed_content(db, oop.id)
     _seed_attendance(db, oop.id, lecturer, students)
     _seed_chat(db, oop.id, lecturer, students)
     _seed_assignments(db, oop.id, students)
@@ -68,8 +63,18 @@ def seed(db_path: str, reset: bool) -> None:
     print("להתחברות בדמו: MOCK_AUTH=1 ואז בחר תפקיד ומשתמש בעמוד ההתחברות.")
 
 
+def _seed_content(db, course_id) -> None:
+    """A welcome text, a link and a file on the course page."""
+    content = ContentService(db, FileStore(Config.UPLOAD_DIR))
+    content.add(course_id, "text", title="ברוכים הבאים",
+                body="שיעורים בימי ראשון 10:00 עד 13:00 בבניין 3.\nשעות קבלה: יום שני 12:00, בתיאום מראש במייל.")
+    content.add(course_id, "link", title="סילבוס הקורס", url="https://www.ariel.ac.il", body="נושאים, ציון ומועדים")
+    content.add(course_id, "file", title="מצגת שיעור 1: מבוא ל-UML", file_name="lesson1_uml.txt",
+                file_data="מצגת לדוגמה. כאן תהיה המצגת האמיתית.".encode("utf-8"))
+
+
 def _seed_attendance(db, course_id, lecturer, students) -> None:
-    """שיעור 1 שכבר עבר: שתי דגימות, רוב הכיתה נוכחת וכמה סטודנטים שהמרצה סימן ידנית."""
+    """Lesson 1, already over: two samples, most of the class present, and a few students the lecturer marked by hand."""
     rnd = random.Random(7)
     start = time.time() - 7 * 24 * 3600
     lesson_id = db.execute("INSERT INTO lessons (course_id, number) VALUES (?, 1)", (course_id,)).lastrowid
@@ -82,7 +87,7 @@ def _seed_attendance(db, course_id, lecturer, students) -> None:
         for st in students:
             roll = rnd.random()
             if roll < 0.12:
-                continue  # לא הגיע
+                continue  # didn't come
             method, marked_by = ("manual", lecturer.id) if roll > 0.95 else ("audio", None)
             db.execute(
                 "INSERT INTO attendance_records (sample_id, student_id, at, method, marked_by) VALUES (?, ?, ?, ?, ?)",
@@ -92,7 +97,9 @@ def _seed_attendance(db, course_id, lecturer, students) -> None:
 
 
 def _seed_assignments(db, course_id, students) -> None:
-    """מטלה שהמועד שלה עבר (עם הגשות, חלקן בדוקות) ומטלה פתוחה."""
+    """An assignment whose due date has passed (with submissions, some graded) and an open one.
+    A fake clock sets each submission's time.
+    """
     import io
     from datetime import datetime, timedelta
 
@@ -125,7 +132,7 @@ def _seed_assignments(db, course_id, students) -> None:
         sub = service.submit(first.id, student, f"hw1_{i + 1}.pdf", pdf(f"hw1_{i + 1}.pdf"))
         if i < 45:
             service.grade(sub.id, str(rng.randint(72, 100)), "עבודה טובה. כדאי לפרט יותר את התרחישים החלופיים." if i % 4 == 0 else "")
-    # הציונים של מטלה 1 פורסמו, ושני סטודנטים ערערו
+    # Assignment 1's grades are published, and two students appealed
     service.set_grades_published(first.id, True)
     clock[0] = time.time()
     for student, text in ((students[2], "בשאלה 2 ירדו לי 10 נקודות, אבל כל ה-Use Cases שנדרשו מופיעים בדיאגרמה."),
@@ -137,7 +144,7 @@ def _seed_assignments(db, course_id, students) -> None:
 
 
 def _seed_grades(db, course_id, students) -> None:
-    """בוחן שפורסם, מבחן שעוד לא, ומשקל לכל רכיב."""
+    """A published quiz, an exam not published yet, and a weight for each component."""
     rng = random.Random(11)
     exams = ExamService(db)
     quiz = exams.create(course_id, "בוחן אמצע", "quiz", weight="20")
@@ -150,6 +157,7 @@ def _seed_grades(db, course_id, students) -> None:
 
 
 def _seed_chat(db, course_id, lecturer, students) -> None:
+    """A short conversation with a reply, reactions, an anonymous question, an announcement and a poll with votes."""
     chat = ChatService(db)
     reactions = ReactionService(db)
     a, b, c = students[1], students[2], students[3]

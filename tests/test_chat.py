@@ -71,7 +71,7 @@ def test_anonymous_hidden_from_student_and_lecturer(chat, people):
         assert view["sender_name"] == ANONYMOUS_NAME
         assert "sender_id" not in view
         assert not view["sender_is_lecturer"]
-        # שום שדה בתשובה לא מכיל את השם או את המייל
+        # no field in the answer contains the name or the email
         dump = json.dumps(view, ensure_ascii=False)
         assert "סטודנט אחד" not in dump and "s1@" not in dump
 
@@ -105,10 +105,10 @@ def test_reaction_add_replace_remove(db, chat, people):
     mid = chat.send(c, people["lecturer"], "הודעה")
     r = ReactionService(db)
     assert r.toggle(mid, people["s1"], "👍") == "👍"
-    assert r.toggle(mid, people["s1"], "❤️") == "❤️"  # החלפה
+    assert r.toggle(mid, people["s1"], "❤️") == "❤️"  # replace
     rows = db.execute("SELECT emoji FROM message_reactions WHERE message_id = ?", (mid,)).fetchall()
     assert [x["emoji"] for x in rows] == ["❤️"]
-    assert r.toggle(mid, people["s1"], "❤️") is None  # הסרה
+    assert r.toggle(mid, people["s1"], "❤️") is None  # remove
     assert db.execute("SELECT COUNT(*) FROM message_reactions").fetchone()[0] == 0
 
 
@@ -127,8 +127,8 @@ def test_reaction_summary_and_who(db, chat, people):
 def test_any_single_emoji_is_allowed_but_not_text(db, chat, people):
     mid = chat.send(people["course"].id, people["s1"], "x")
     r = ReactionService(db)
-    assert r.toggle(mid, people["s1"], "🔥") == "🔥"          # לא רק ששת הקבועים
-    assert r.toggle(mid, people["s1"], "👍🏽") == "👍🏽"        # גוון עור מחליף את הקודם
+    assert r.toggle(mid, people["s1"], "🔥") == "🔥"          # not only the six defaults
+    assert r.toggle(mid, people["s1"], "👍🏽") == "👍🏽"        # a skin tone replaces the previous one
     for bad in ("hi", "🔥🔥", "", "<b>", "1"):
         with pytest.raises(ValidationError):
             r.toggle(mid, people["s2"], bad)
@@ -233,12 +233,12 @@ def test_read_receipts_counts_and_blue_ticks(db, chat, people):
     reads = ReadReceiptService(db)
     mid = chat.send(c, people["lecturer"], "שלום")
     r = reads.receipts_for(c, people["lecturer"])
-    assert r["audience"] == 2 and r["read"][mid] == 0  # s1 ו-s2
+    assert r["audience"] == 2 and r["read"][mid] == 0  # s1 and s2
     reads.mark_read(c, people["s1"], mid)
     assert reads.receipts_for(c, people["lecturer"])["read"][mid] == 1
     reads.mark_read(c, people["s2"], mid)
-    reads.mark_read(c, people["s2"], mid)  # פעמיים לא נספר פעמיים
-    assert reads.receipts_for(c, people["lecturer"])["read"][mid] == 2  # כולם קראו: וי כחול
+    reads.mark_read(c, people["s2"], mid)  # twice isn't counted twice
+    assert reads.receipts_for(c, people["lecturer"])["read"][mid] == 2  # everyone read it: blue ticks
 
 
 def test_mark_read_skips_own_and_future_messages(db, chat, people):
@@ -261,7 +261,7 @@ def test_non_member_reads_are_not_counted(db, chat, people):
     c = people["course"].id
     reads = ReadReceiptService(db)
     mid = chat.send(c, people["s1"], "x")
-    reads.mark_read(c, people["admin"], mid)  # אדמין לא חבר בקורס
+    reads.mark_read(c, people["admin"], mid)  # an admin isn't a course member
     assert reads.receipts_for(c, people["s1"])["read"][mid] == 0
 
 
@@ -310,7 +310,7 @@ def test_chat_page_full_screen_for_members_only(app, client):
     assert 'id="chat-root"' in page and "chat-back" in page
     course_page = client.get(f"/courses/{course.id}").get_data(as_text=True)
     assert f'href="/courses/{course.id}/chat"' in course_page
-    assert 'id="chat-root"' not in course_page  # בעמוד הקורס רק כרטיס, לא הצ׳אט עצמו
+    assert 'id="chat-root"' not in course_page  # the course page has only a card, not the chat itself
     login(client, outsider.id)
     assert client.get(f"/courses/{course.id}/chat").status_code == 302
 
@@ -380,7 +380,7 @@ def test_search_finds_text_and_poll_questions(db, chat, people):
     chat.send(c, people["s2"], "משהו אחר לגמרי")
     PollService(db).create(c, people["lecturer"], "לחזור על UML בשיעור הבא?", ["כן", "לא"])
     hits = chat.search(c, people["s2"], "uml")
-    assert [h["is_poll"] for h in hits] == [True, False]  # מהחדש לישן
+    assert [h["is_poll"] for h in hits] == [True, False]  # newest first
     assert "המבחן" in hits[1]["text"]
 
 
@@ -390,8 +390,8 @@ def test_search_ignores_deleted_short_and_wildcards(chat, people):
     chat.delete(mid, people["s1"])
     chat.send(c, people["s1"], "100% בטוח")
     assert chat.search(c, people["s2"], "תימחק") == []
-    assert chat.search(c, people["s2"], "ב") == []          # פחות משתי אותיות
-    assert len(chat.search(c, people["s2"], "%")) == 0      # % הוא תו רגיל, לא wildcard
+    assert chat.search(c, people["s2"], "ב") == []          # fewer than two letters
+    assert len(chat.search(c, people["s2"], "%")) == 0      # % is a normal character, not a wildcard
     assert len(chat.search(c, people["s2"], "0%")) == 1
 
 
@@ -400,7 +400,7 @@ def test_search_keeps_anonymity_and_never_matches_names(chat, people):
     chat.send(c, people["s1"], "שאלה על ירושה", anonymous=True)
     hit = chat.search(c, people["s2"], "ירושה")[0]
     assert hit["sender_name"] == ANONYMOUS_NAME
-    # חיפוש לפי שם השולח לא מחזיר את ההודעה האנונימית שלו
+    # searching by the sender's name doesn't return their anonymous message
     assert chat.search(c, people["s2"], "סטודנט אחד") == []
     assert "סטודנט אחד" in chat.search(c, people["admin"], "ירושה")[0]["sender_name"]
 
@@ -421,8 +421,8 @@ def test_pin_up_to_three_and_oldest_is_replaced(chat, people):
     for mid in ids[:3]:
         assert chat.set_pinned(mid, True) is None
         _t.sleep(0.01)
-    assert [p["id"] for p in chat.pinned(c, people["s1"])] == [ids[2], ids[1], ids[0]]  # מהחדשה לישנה
-    assert chat.set_pinned(ids[3], True) == ids[0]  # הרביעית מחליפה את הישנה ביותר
+    assert [p["id"] for p in chat.pinned(c, people["s1"])] == [ids[2], ids[1], ids[0]]  # newest first
+    assert chat.set_pinned(ids[3], True) == ids[0]  # the fourth replaces the oldest
     assert [p["id"] for p in chat.pinned(c, people["s1"])] == [ids[3], ids[2], ids[1]]
     chat.set_pinned(ids[2], False)
     assert ids[2] not in [p["id"] for p in chat.pinned(c, people["s1"])]

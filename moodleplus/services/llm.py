@@ -1,4 +1,6 @@
-"""שכבת LLM להחלפה קלה בין ספקים, וסיכום שיעור מתוך תמלול."""
+"""An LLM layer that makes it easy to switch providers, and the lesson summary and feedback written from a transcript.
+
+The prompts are in Hebrew on purpose: the answers are shown to Hebrew-speaking users."""
 import json
 import re
 from abc import ABC, abstractmethod
@@ -8,20 +10,24 @@ from .transcription import Segment
 
 
 class LLMError(RuntimeError):
+    """The model couldn't give a usable answer. The message is shown to the user."""
+
     pass
 
 
 class LLMProvider(ABC):
+    """Any model that turns a prompt into JSON. Tests use a fake one."""
+
     @abstractmethod
     def generate_json(self, prompt: str) -> dict:
-        """שולח prompt ומחזיר JSON מפוענח."""
+        """Send the prompt and return the decoded JSON."""
 
 
 class GeminiProvider(LLMProvider):
-    """Google Gemini דרך google-genai. ה-key נקרא מ-.env (GEMINI_API_KEY).
+    """Google Gemini through google-genai. The key is read from .env (GEMINI_API_KEY).
 
-    ב-free tier המודלים לפעמים עמוסים (503) או לא עונים בזמן (504).
-    לכן כל מודל מקבל כמה ניסיונות, ואם הוא לא עונה עוברים למודל הבא ברשימה.
+    On the free tier the models are sometimes busy (503) or don't answer in time (504).
+    So each model gets a few tries, and if it doesn't answer we move to the next model in the list.
     """
 
     RETRYABLE = (429, 500, 503, 504)
@@ -37,7 +43,15 @@ class GeminiProvider(LLMProvider):
         self.backoff_seconds = backoff_seconds
 
     def generate_json(self, prompt: str, files: list[tuple[str, bytes]] | None = None) -> dict:
-        """files: קבצים שהמודל צריך לראות בעצמו, כ-(mime, bytes). למשל PDF סרוק או תמונה של דיאגרמה."""
+        """files: files the model should see itself, as (mime, bytes). A scanned PDF or a diagram image, for example.
+
+            for each model (the main one, then the fallbacks):
+                try up to `attempts` times:
+                    success -> return the JSON
+                    an error that won't go away (e.g. no such model) -> move to the next model
+                    otherwise wait a little longer each time and try again
+            all failed -> LLMError
+        """
         import time
 
         last_error = None
@@ -48,12 +62,13 @@ class GeminiProvider(LLMProvider):
                 except Exception as err:
                     last_error = err
                     if not self._retryable(err):
-                        break  # למשל מודל שלא קיים: אין טעם לנסות שוב, עוברים לבא
+                        break  # a model that doesn't exist, for example: no point retrying, move to the next
                     if attempt + 1 < self.attempts:
                         time.sleep(self.backoff_seconds * (attempt + 1))
         raise LLMError(f"Gemini לא ענה כרגע. נסה שוב בעוד כמה דקות ({last_error})")
 
     def _call(self, model: str, prompt: str, files: list[tuple[str, bytes]] | None = None) -> str:
+        """One request to one model. Returns the answer's text."""
         from google import genai
         from google.genai import types
 
@@ -68,14 +83,15 @@ class GeminiProvider(LLMProvider):
 
     @classmethod
     def _retryable(cls, err: Exception) -> bool:
-        if isinstance(err, LLMError):  # JSON לא תקין: אולי בניסיון הבא יצליח
+        """Errors worth trying again: busy or rate-limited, a timeout, or JSON that didn't parse."""
+        if isinstance(err, LLMError):  # invalid JSON: the next try may work
             return True
         code = getattr(err, "code", None)
         return code in cls.RETRYABLE or "timeout" in type(err).__name__.lower() or "timed out" in str(err).lower()
 
 
 def parse_json(text: str) -> dict:
-    """מפענח JSON גם אם המודל עטף אותו ב-```json."""
+    """Decode JSON even if the model wrapped it in ```json, or added text around the object."""
     cleaned = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
     try:
         return json.loads(cleaned)
@@ -88,12 +104,15 @@ def parse_json(text: str) -> dict:
 
 @dataclass
 class LessonSummary:
+    """The lesson summary: a few sentences, key points and chapters."""
+
     summary: str
     key_points: list[str] = field(default_factory=list)
-    chapters: list[dict] = field(default_factory=list)  # [{"start": שניות, "title": str}]
+    chapters: list[dict] = field(default_factory=list)  # [{"start": seconds, "title": str}]
 
 
 def fmt_time(seconds: float) -> str:
+    """Seconds as m:ss, or h:mm:ss from an hour up."""
     seconds = int(seconds)
     h, rem = divmod(seconds, 3600)
     m, s = divmod(rem, 60)
@@ -101,6 +120,8 @@ def fmt_time(seconds: float) -> str:
 
 
 class LessonSummarizer:
+    """Writes the lesson summary from the transcript."""
+
     PROMPT = """אתה עוזר הוראה בקורס אוניברסיטאי. לפניך תמלול של שיעור, שורה לכל קטע, עם זמן התחלה בשניות.
 התמלול נעשה אוטומטית ועלול להכיל שגיאות. מונחים טכניים באנגלית השאר באנגלית.
 
@@ -127,9 +148,11 @@ class LessonSummarizer:
 
     @staticmethod
     def format_transcript(segments: list[Segment]) -> str:
+        """The transcript as the prompt gets it: "[seconds] text" on each line."""
         return "\n".join(f"[{int(s.start)}] {s.text}" for s in segments)
 
     def summarize(self, segments: list[Segment]) -> LessonSummary:
+        """Ask the model for a summary, then clean up its answer."""
         if not segments:
             return LessonSummary("לא זוהה דיבור בהקלטה.")
         transcript = self.format_transcript(segments)[: self.max_chars]
@@ -143,6 +166,7 @@ class LessonSummarizer:
 
     @staticmethod
     def _clean_chapters(raw, duration: float) -> list[dict]:
+        """Keep chapters with a title and a start inside the recording, sorted by time, one per start time."""
         chapters = []
         for ch in raw if isinstance(raw, list) else []:
             if not isinstance(ch, dict):
@@ -172,13 +196,15 @@ FEEDBACK_CATEGORIES = {
 
 @dataclass
 class LessonFeedback:
+    """Teaching feedback: an overall note, strengths, and items tied to a time in the lesson."""
+
     overall: str
     strengths: list[str] = field(default_factory=list)
     items: list[dict] = field(default_factory=list)  # [{start, category, quote, issue, suggestion}]
 
 
 class LessonFeedbackWriter:
-    """משוב אישי ובונה למרצה על השיעור, מתוך התמלול. רק מרצה הקורס רואה אותו."""
+    """Personal, constructive feedback for the lecturer on the lesson, from the transcript. Only the uploader sees it."""
 
     PROMPT = """אתה מנטור ותיק להוראה באוניברסיטה. לפניך תמלול של שיעור, שורה לכל קטע, עם זמן התחלה בשניות.
 המרצה ביקש משוב אישי ובונה כדי להשתפר בשיעורים הבאים. המשוב יגיע רק אליו.
@@ -215,32 +241,38 @@ class LessonFeedbackWriter:
         self.max_chars = max_chars
 
     def write(self, segments: list[Segment]) -> LessonFeedback:
+        """Ask the model for feedback, then keep at most 6 strengths and 10 clean items."""
         if not segments:
             return LessonFeedback("לא זוהה דיבור בהקלטה, ולכן אין משוב.")
         transcript = LessonSummarizer.format_transcript(segments)[: self.max_chars]
         data = self.provider.generate_json(self.PROMPT.format(transcript=transcript))
-        duration = segments[-1].end
-        items = []
-        for raw in data.get("items", []) if isinstance(data.get("items"), list) else []:
-            if not isinstance(raw, dict):
-                continue
-            issue = str(raw.get("issue", "")).strip()
-            if not issue:
-                continue
-            try:
-                start = max(0, min(int(float(raw.get("start", 0))), int(duration)))
-            except (TypeError, ValueError):
-                start = 0
-            category = raw.get("category") if raw.get("category") in FEEDBACK_CATEGORIES else "clarity"
-            items.append({
-                "start": start,
-                "category": category,
-                "quote": str(raw.get("quote", "")).strip()[:300],
-                "issue": issue,
-                "suggestion": str(raw.get("suggestion", "")).strip(),
-            })
         return LessonFeedback(
             overall=str(data.get("overall", "")).strip(),
             strengths=[str(s).strip() for s in data.get("strengths", []) if str(s).strip()][:6],
-            items=items[:10],
+            items=self._clean_items(data.get("items"), segments[-1].end)[:10],
         )
+
+    @staticmethod
+    def _clean_items(raw, duration: float) -> list[dict]:
+        """Keep only well-formed items that have an issue. The time is clamped to the recording,
+        and an unknown category becomes "clarity"."""
+        items = []
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, dict):
+                continue
+            issue = str(item.get("issue", "")).strip()
+            if not issue:
+                continue
+            try:
+                start = max(0, min(int(float(item.get("start", 0))), int(duration)))
+            except (TypeError, ValueError):
+                start = 0
+            category = item.get("category") if item.get("category") in FEEDBACK_CATEGORIES else "clarity"
+            items.append({
+                "start": start,
+                "category": category,
+                "quote": str(item.get("quote", "")).strip()[:300],
+                "issue": issue,
+                "suggestion": str(item.get("suggestion", "")).strip(),
+            })
+        return items

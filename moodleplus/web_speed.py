@@ -1,8 +1,10 @@
-"""מהירות מעל רשת איטית (טלפון דרך ה-Funnel): קבצים סטטיים נשמרים בדפדפן, וטקסט נשלח דחוס.
+"""Speed over a slow network (a phone through the Funnel): static files are cached in the browser,
+and text is sent compressed.
 
-- url_for('static', ...) מוסיף ?v=<זמן השינוי של הקובץ>. כתובת עם v נשמרת בדפדפן לשנה בלי לשאול שוב,
-  וכשהקובץ משתנה הכתובת משתנה איתו, כך שהדפדפן טוען את החדש מיד.
-- HTML, CSS, JS ו-JSON נשלחים ב-gzip כשהדפדפן תומך. קבצים סטטיים נדחסים פעם אחת ונשמרים בזיכרון.
+- url_for('static', ...) adds ?v=<the file's change time>. A URL with v is cached in the browser for a year
+  without asking again. When the file changes, its URL changes too, so the browser loads the new one right away.
+- HTML, CSS, JS and JSON are sent gzipped when the browser supports it. Static files are compressed once
+  and kept in memory.
 """
 import gzip
 from pathlib import Path
@@ -15,8 +17,19 @@ YEAR = 365 * 24 * 3600
 
 
 def init_app(app: Flask) -> None:
+    """Hook the versioned static URLs and the gzip step into the app."""
     static_root = Path(app.static_folder)
-    gz_cache: dict[tuple[str, float], bytes] = {}
+    gz_cache: dict[tuple[str, float], bytes] = {}  # (path, change time) -> compressed bytes
+
+    def static_key():
+        """The cache key for a static file, or None for anything else."""
+        if request.endpoint != "static":
+            return None
+        path = static_root / (request.view_args or {}).get("filename", "")
+        try:
+            return (str(path), path.stat().st_mtime)
+        except OSError:
+            return None
 
     @app.url_defaults
     def static_version(endpoint, values):
@@ -32,13 +45,7 @@ def init_app(app: Flask) -> None:
             response.headers["Cache-Control"] = f"public, max-age={YEAR}, immutable"
         if not _should_compress(response):
             return response
-        key = None
-        if request.endpoint == "static":
-            path = static_root / (request.view_args or {}).get("filename", "")
-            try:
-                key = (str(path), path.stat().st_mtime)
-            except OSError:
-                key = None
+        key = static_key()
         body = gz_cache.get(key) if key else None
         if body is None:
             response.direct_passthrough = False  # a static file arrives as a stream; read it to compress it
@@ -53,6 +60,7 @@ def init_app(app: Flask) -> None:
 
 
 def _should_compress(response) -> bool:
+    """Compress only a successful text response of at least MIN_SIZE, for a browser that accepts gzip."""
     if response.status_code != 200 or "Content-Encoding" in response.headers:
         return False
     if "gzip" not in request.headers.get("Accept-Encoding", ""):

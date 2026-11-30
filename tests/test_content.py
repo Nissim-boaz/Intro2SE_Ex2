@@ -41,7 +41,7 @@ def test_move_and_edges(content, people):
     b = content.add(c, "text", title="ב")
     content.move(b.id, -1)
     assert [x.title for x in content.list(c)] == ["ב", "א"]
-    content.move(b.id, -1)  # כבר ראשון, לא משתנה
+    content.move(b.id, -1)  # already first, nothing changes
     assert [x.title for x in content.list(c)] == ["ב", "א"]
     content.move(b.id, +1)
     assert [x.title for x in content.list(c)] == ["א", "ב"]

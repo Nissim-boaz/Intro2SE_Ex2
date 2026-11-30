@@ -7,7 +7,7 @@ from werkzeug.datastructures import FileStorage
 
 from moodleplus.db import connect
 from moodleplus.errors import ValidationError
-from moodleplus.services.ai_grading import AIGradingService
+from moodleplus.services.ai_grading import AIGradingService, fit_deductions
 from moodleplus.services.content import FileStore
 from moodleplus.services.courses import CourseService, EnrollmentService
 from moodleplus.services.documents import read_document
@@ -20,7 +20,7 @@ COPIED = " ".join(f"המחלקה Student{i} מחזיקה רשימה של קור�
 
 
 class FakeLLM(LLMProvider):
-    """עונה לפי סוג הבקשה: בדיקת הגשה או השוואה לכיתה."""
+    """Answers by the kind of request: reviewing a submission, or comparing to the class."""
 
     def __init__(self, fail_on=None):
         self.prompts = []
@@ -209,3 +209,13 @@ def test_feedback_says_where_points_went_and_fills_the_form(app, client):
     login(client, stud.id)
     page = client.get(f"/assignments/{a.id}").get_data(as_text=True)
     assert "לא צירפת דיאגרמה" in page and "(המרצה הוסיף)" in page and ">62<" in page
+
+
+def test_deductions_always_add_up_to_what_the_grade_lost():
+    # a real Gemini answer: grade 30, but 40 + 20 + 30 = 90 points of deductions
+    got = fit_deductions([(40.0, "diagram"), (20.0, "borrow"), (30.0, "observer")], 100 - 30)
+    assert sum(p for p, _ in got) == 70 and [r for _, r in got] == ["diagram", "borrow", "observer"]
+    assert got[0][0] > got[2][0] > got[1][0]  # the order of size is kept
+    assert fit_deductions([(25.0, "a"), (15.0, "b")], 40) == [(25.0, "a"), (15.0, "b")]  # already right
+    assert fit_deductions([(10.0, "a")], 0) == []  # a grade of 100 has nothing taken off
+    assert fit_deductions([], 30) == []  # no list from the model: nothing to show

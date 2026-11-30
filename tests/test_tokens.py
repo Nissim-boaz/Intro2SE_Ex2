@@ -17,13 +17,13 @@ def test_audio_parity_detects_single_error():
 
 
 def test_audio_code_changes_every_window():
-    clock = FakeClock(start=600.0)  # תחילת חלון של 4 שניות
+    clock = FakeClock(start=600.0)  # the start of a 4-second window
     audio = AudioTokenService("secret", clock)
     codes = set()
     for _ in range(20):
         codes.add(audio.code(3))
         clock.advance(4)
-    assert len(codes) > 15  # 12 ביט: חזרה מקרית אפשרית, אבל נדירה
+    assert len(codes) > 15  # 12 bits: a repeat by chance is possible, but rare
 
 
 def test_audio_code_valid_for_at_most_two_windows():
@@ -31,11 +31,11 @@ def test_audio_code_valid_for_at_most_two_windows():
     audio = AudioTokenService("secret", clock)
     code = audio.code(3)
     assert audio.max_age_seconds == 8
-    clock.advance(3.9)  # אותו חלון
+    clock.advance(3.9)  # the same window
     assert audio.verify(3, code)
-    clock.advance(4)  # החלון הבא: עדיין מתקבל (השהיית פענוח ורשת)
+    clock.advance(4)  # the next window: still accepted (decoding and network delay)
     assert audio.verify(3, code)
-    clock.advance(0.2)  # 8.1 שניות מתחילת החלון: הקלטה שהושמעה מחדש כבר לא עוברת
+    clock.advance(0.2)  # 8.1 seconds from the window's start: a recording played again no longer passes
     assert not audio.verify(3, code)
 
 
@@ -44,7 +44,7 @@ def test_audio_code_bound_to_sample_and_secret():
     audio = AudioTokenService("secret", clock)
     code = audio.code(3)
     others = [audio.code(4), AudioTokenService("other", clock).code(3)]
-    # מספיק שאחד מהם שונה. בשניהם שוויון הוא צירוף מקרים של 1 ל-4096
+    # one of them being different is enough. In both, being equal is a 1 in 4096 chance
     assert any(o != code for o in others)
 
 

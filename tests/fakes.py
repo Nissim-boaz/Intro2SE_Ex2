@@ -2,7 +2,7 @@ from moodleplus.services.tokens import TokenClock
 
 
 class FakeClock(TokenClock):
-    """שעון שאפשר להזיז ידנית."""
+    """A clock that tests move by hand."""
 
     def __init__(self, start: float = 1_000_000.0, window_seconds: int = 4):
         super().__init__(window_seconds)

@@ -1,4 +1,5 @@
-"""קריאת קבצי הגשה בשביל ה-AI: טקסט כשאפשר, וקובץ שלם (PDF סרוק או תמונה) כש-Gemini צריך לראות אותו בעצמו."""
+"""Reading submission files for the AI: text when possible, and the whole file (a scanned PDF or an image) when
+Gemini needs to see it itself."""
 from __future__ import annotations
 
 import re
@@ -13,13 +14,15 @@ TEXT_EXT = {
 }
 IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
               ".gif": "image/gif"}
-MAX_TEXT = 60_000            # תווים לקובץ, כדי שהבקשה ל-Gemini לא תהיה ענקית
-MAX_BLOB = 15 * 1024 * 1024  # PDF או תמונה שנשלחים כמו שהם
-MIN_PDF_TEXT = 200           # פחות מזה ב-PDF: כנראה סרוק, אז Gemini מקבל את הקובץ עצמו
+MAX_TEXT = 60_000            # characters per file, so the request to Gemini isn't huge
+MAX_BLOB = 15 * 1024 * 1024  # a PDF or an image sent as is
+MIN_PDF_TEXT = 200           # less text than this in a PDF: probably scanned, so Gemini gets the file itself
 
 
 @dataclass
 class Document:
+    """A submission file as the AI gets it: text, and/or whole files (mime, bytes) for Gemini to read itself."""
+
     name: str
     text: str = ""
     blobs: list[tuple[str, bytes]] = field(default_factory=list)  # (mime, bytes)
@@ -27,10 +30,12 @@ class Document:
 
     @property
     def readable(self) -> bool:
+        """There is something for the AI to read."""
         return bool(self.text.strip() or self.blobs)
 
 
 def read_document(path: Path, name: str) -> Document:
+    """Read a submission file. Never raises: a problem is put in doc.error, in Hebrew, for the lecturer."""
     ext = Path(name).suffix.lower()
     doc = Document(name)
     try:
@@ -39,24 +44,8 @@ def read_document(path: Path, name: str) -> Document:
         doc.error = "הקובץ לא נמצא"
         return doc
     try:
-        if ext == ".pdf":
-            doc.text = _pdf_text(data)
-            if len(doc.text.strip()) < MIN_PDF_TEXT and len(data) <= MAX_BLOB:
-                doc.blobs.append(("application/pdf", data))
-        elif ext in (".docx", ".pptx"):
-            doc.text = _office_text(data, ext)
-        elif ext == ".zip":
-            doc.text = _zip_text(data)
-        elif ext in IMAGE_MIME:
-            if len(data) <= MAX_BLOB:
-                doc.blobs.append((IMAGE_MIME[ext], data))
-        elif ext in TEXT_EXT or ext == "":
-            doc.text = data.decode("utf-8", errors="replace")
-        elif ext == ".ipynb":
-            doc.text = _notebook_text(data)
-        else:
-            doc.error = f"ה-AI לא יודע לקרוא קבצי {ext or 'מהסוג הזה'}"
-    except Exception:  # קובץ פגום לא מפיל את כל הבדיקה
+        _read_by_type(doc, ext, data)
+    except Exception:  # a broken file doesn't stop the whole check
         doc.error = "לא הצלחתי לקרוא את הקובץ"
     doc.text = doc.text[:MAX_TEXT]
     if not doc.error and not doc.readable:
@@ -64,7 +53,29 @@ def read_document(path: Path, name: str) -> Document:
     return doc
 
 
+def _read_by_type(doc: Document, ext: str, data: bytes) -> None:
+    """Fill doc.text or doc.blobs by the file type, or set doc.error for a type the AI can't read."""
+    if ext == ".pdf":
+        doc.text = _pdf_text(data)
+        if len(doc.text.strip()) < MIN_PDF_TEXT and len(data) <= MAX_BLOB:
+            doc.blobs.append(("application/pdf", data))
+    elif ext in (".docx", ".pptx"):
+        doc.text = _office_text(data, ext)
+    elif ext == ".zip":
+        doc.text = _zip_text(data)
+    elif ext in IMAGE_MIME:
+        if len(data) <= MAX_BLOB:
+            doc.blobs.append((IMAGE_MIME[ext], data))
+    elif ext in TEXT_EXT or ext == "":
+        doc.text = data.decode("utf-8", errors="replace")
+    elif ext == ".ipynb":
+        doc.text = _notebook_text(data)
+    else:
+        doc.error = f"ה-AI לא יודע לקרוא קבצי {ext or 'מהסוג הזה'}"
+
+
 def _pdf_text(data: bytes) -> str:
+    """The text of the first 60 pages (empty if pypdf isn't installed)."""
     try:
         from io import BytesIO
 
@@ -76,11 +87,13 @@ def _pdf_text(data: bytes) -> str:
 
 
 def _xml_text(xml: str, paragraph_tag: str) -> str:
+    """Text from Office XML: a new line at the end of each paragraph, then all tags removed."""
     xml = re.sub(rf"</{paragraph_tag}>", "\n", xml)
     return re.sub(r"<[^>]+>", "", xml)
 
 
 def _office_text(data: bytes, ext: str) -> str:
+    """The text of a .docx, or of a .pptx slide by slide (in slide number order)."""
     from io import BytesIO
 
     with zipfile.ZipFile(BytesIO(data)) as z:
@@ -93,6 +106,9 @@ def _office_text(data: bytes, ext: str) -> str:
 
 
 def _zip_text(data: bytes) -> str:
+    """The text of the code and Office files inside a zip, each under its name, until MAX_TEXT.
+    Folders, macOS metadata and files over 2MB are skipped.
+    """
     from io import BytesIO
 
     parts, total = [], 0
@@ -115,6 +131,7 @@ def _zip_text(data: bytes) -> str:
 
 
 def _notebook_text(data: bytes) -> str:
+    """The source of all the cells of a Jupyter notebook."""
     import json
 
     nb = json.loads(data.decode("utf-8", "replace"))
@@ -126,12 +143,13 @@ _WORD = re.compile(r"[\w֐-׿]{2,}")
 
 
 def shingles(text: str, size: int = 5) -> set[tuple[str, ...]]:
+    """All runs of `size` words in a row (words of 2+ letters, Hebrew included). Used to compare submissions."""
     words = _WORD.findall(text.lower())
     return {tuple(words[i:i + size]) for i in range(len(words) - size + 1)}
 
 
 def similarity(a: set, b: set) -> float:
-    """Jaccard: כמה מהרצפים של 5 מילים משותפים לשתי ההגשות."""
+    """Jaccard: the share of 5-word runs that the two submissions have in common (0 to 1)."""
     if not a or not b:
         return 0.0
     return len(a & b) / len(a | b)

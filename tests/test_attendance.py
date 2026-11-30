@@ -26,7 +26,7 @@ def _open(svc, people, lesson=1, seconds=120):
 
 
 def _wrong(svc, sample_id):
-    """קוד שלא תקף עכשיו (לא בחלון הנוכחי ולא בקודם)."""
+    """A code that isn't valid now (not in the current window or the one before)."""
     valid = {svc.audio.code(sample_id, svc.clock.window() - b) for b in range(2)}
     return next(c for c in range(4096) if c not in valid)
 
@@ -51,7 +51,7 @@ def test_sixth_sample_is_refused(svc, people):
     with pytest.raises(SampleLimitReached) as err:
         _open(svc, people)
     assert "5" in err.value.message
-    # שיעור אחר עדיין פתוח לדגימות
+    # another lesson is still open for samples
     assert _open(svc, people, lesson=2).seq == 1
 
 
@@ -83,7 +83,7 @@ def test_check_in_with_current_code(svc, people):
 
 
 def test_code_heard_a_few_seconds_ago_still_counts(svc, people, clock):
-    """השהיה של פענוח בטלפון ושל הרשת: הקוד מהחלון הקודם עוד מתקבל."""
+    """A delay from decoding on the phone and from the network: the previous window's code is still accepted."""
     s = _open(svc, people)
     code = svc.audio.code(s.id)
     clock.advance(5)
@@ -91,7 +91,7 @@ def test_code_heard_a_few_seconds_ago_still_counts(svc, people, clock):
 
 
 def test_replayed_recording_is_rejected(svc, people, clock):
-    """הקלטה שנשלחה בוואטסאפ והושמעה אחרי יותר מ-8 שניות: הקוד כבר לא תקף."""
+    """A recording sent on WhatsApp and played more than 8 seconds later: the code is no longer valid."""
     s = _open(svc, people)
     code = svc.audio.code(s.id)
     clock.advance(9)
@@ -123,10 +123,10 @@ def test_wrong_codes_lock_the_student_out(svc, people):
         with pytest.raises(WrongCode):
             svc.check_in(s.id, people["s1"], _wrong(svc, s.id))
     assert svc.attempts_left(s.id, people["s1"].id) == 0
-    # גם הקוד הנכון כבר לא עוזר, כך שאי אפשר לנחש
+    # even the right code doesn't help now, so the code can't be guessed
     with pytest.raises(TooManyAttempts):
         svc.check_in(s.id, people["s1"], svc.audio.code(s.id))
-    # סטודנט אחר לא מושפע
+    # another student isn't affected
     assert svc.check_in(s.id, people["s2"], svc.audio.code(s.id))
 
 
@@ -138,7 +138,7 @@ def test_closed_sample_rejects_check_in(svc, people, clock):
 
 
 def test_code_caught_just_before_closing_still_counts(svc, people, clock):
-    """הטלפון פענח שנייה לפני הסגירה והבקשה הגיעה שנייה אחריה."""
+    """The phone decoded a second before closing, and the request arrived a second after."""
     s = _open(svc, people, seconds=60)
     clock.advance(59)
     code = svc.audio.code(s.id)
@@ -165,7 +165,7 @@ def test_attendees_newest_first(svc, people, clock):
 # ---------- lecturer corrections ----------
 def test_manual_mark_and_remove(svc, people):
     s = _open(svc, people)
-    svc.close_sample(s.id)  # אפשר לתקן גם אחרי שהדגימה נסגרה
+    svc.close_sample(s.id)  # can be fixed after the sample closed too
     r = svc.mark_manual(s.id, people["s1"].id, people["lecturer"])
     assert r.manual and r.marked_by == people["lecturer"].id
     with pytest.raises(AlreadyCheckedIn):
@@ -217,7 +217,7 @@ def test_legacy_records_are_migrated(tmp_path):
             (1, 1, 1, 1.0, 'qr_audio', 'ok'), (2, 1, 2, 1.0, 'qr_only', 'approved'),
             (3, 1, 3, 1.0, 'qr_only', 'suspicious'), (4, 1, 4, 1.0, 'qr_only', 'rejected');
     """)
-    conn.execute("PRAGMA foreign_keys=OFF")  # בטבלה הישנה אין דגימות אמיתיות
+    conn.execute("PRAGMA foreign_keys=OFF")  # the old table has no real samples
     init_schema(conn)
     rows = conn.execute("SELECT id, method FROM attendance_records ORDER BY id").fetchall()
     assert [tuple(r) for r in rows] == [(1, "audio"), (2, "manual")]
@@ -252,7 +252,7 @@ def test_full_check_in_flow(app, client):
     assert live["open"] and len(live["audio_symbols"]) == 5 and live["attendees"] == []
     assert "qr_svg" not in live and "token" not in live
 
-    # הכפתור מופיע אצל הסטודנט בלי לרענן את העמוד
+    # the button shows up for the student without reloading the page
     login(client, stud.id)
     assert "בצע נוכחות" in client.get(f"/api/courses/{course.id}/attendance/panel").get_data(as_text=True)
     clock.advance(2)
@@ -262,7 +262,7 @@ def test_full_check_in_flow(app, client):
     assert "נרשמת" in client.get(f"/api/courses/{course.id}/attendance/panel").get_data(as_text=True)
     assert client.post("/api/attend/1", json={"audio_code": code}).status_code == 409
 
-    # השם מופיע ברשימה החיה של המרצה
+    # the name shows up in the lecturer's live list
     login(client, lect.id)
     live = client.get("/api/attendance/samples/1/live").get_json()
     assert [a["name"] for a in live["attendees"]] == ["סטודנט"] and live["count"] == 1
@@ -273,7 +273,7 @@ def test_wrong_code_returns_message_and_does_not_register(app, client):
     login(client, lect.id)
     client.post(f"/courses/{course.id}/attendance/samples", data={"lesson_number": 1})
     code = AudioTokenService.decode(client.get("/api/attendance/samples/1/live").get_json()["audio_symbols"])
-    clock.advance(10)  # כמו הקלטה שהושמעה מאוחר
+    clock.advance(10)  # like a recording played back later
     login(client, stud.id)
     res = client.post("/api/attend/1", json={"audio_code": code})
     assert res.status_code == 422 and "לא תאם" in res.get_json()["error"]
@@ -293,7 +293,7 @@ def test_lecturer_marks_and_unmarks_in_report(app, client):
     assert live["attendees"][0]["manual"]
     client.post("/attendance/records/1/delete")
     assert client.get("/api/attendance/samples/1/live").get_json()["count"] == 0
-    # מרצה לא יכול לסמן את עצמו או מישהו שאינו סטודנט בקורס
+    # a lecturer can't mark themselves or anyone who isn't a student in the course
     res = client.post(f"/attendance/samples/1/students/{lect.id}/mark")
     assert res.status_code == 302
     assert client.get("/api/attendance/samples/1/live").get_json()["count"] == 0
@@ -334,10 +334,10 @@ def test_screen_qr_leads_to_attendance_tab_after_sign_in(app, client, monkeypatc
     login(client, lect.id)
     client.post(f"/courses/{course.id}/attendance/samples", data={"lesson_number": 1})
     page = client.get("/attendance/samples/1/screen").get_data(as_text=True)
-    # הברקוד מצביע על הכתובת הציבורית, לא על localhost של המחשב בכיתה
+    # the QR code points to the public address, not to localhost on the classroom computer
     assert "<svg" in page and links == ["https://class.example.ts.net/attendance/samples/1/join"]
 
-    # סטודנט שעוד לא מחובר: קודם להתחברות, ואחריה ישר ללשונית הנוכחות של הקורס
+    # a student who isn't signed in: first to sign-in, then straight to the course's attendance tab
     phone = app.test_client()
     res = phone.get("/attendance/samples/1/join")
     assert res.status_code == 302 and "/login" in res.headers["Location"]

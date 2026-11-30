@@ -126,7 +126,7 @@ def test_search_fields_on_home_and_admin_lists(app, client):
     login(client, admin.id)
     users = client.get("/admin/").get_data(as_text=True)
     assert 'data-filter="#users-list"' in users
-    assert users.count("data-filter-item") == 3  # אדמין, מרצה, סטודנט
+    assert users.count("data-filter-item") == 3  # admin, lecturer, student
     assert 'data-filter="#courses-list"' in client.get("/admin/courses").get_data(as_text=True)
     page = client.get(f"/admin/courses/{course.id}").get_data(as_text=True)
     assert 'id="members-1"' in page and 'id="members-2"' in page

@@ -1,4 +1,4 @@
-"""Moodle+: אתר קורסים עם נוכחות, צ׳אט, סקרים והקלטות."""
+"""Moodle+: a course website with attendance, chat, polls and recordings."""
 from datetime import timedelta
 
 from dotenv import load_dotenv
@@ -12,17 +12,19 @@ from .security import current_user, load_current_user
 
 
 class ConfigError(RuntimeError):
-    """הגדרה חסרה שבלעדיה השרת לא צריך לעלות. ההודעה מסבירה מה לתקן."""
+    """A missing setting the server can't run without. The message says what to fix."""
 
 
 class _SessionInterface(SecureCookieSessionInterface):
-    """עוגיית ההתחברות מסומנת Secure כשהבקשה הגיעה ב-HTTPS (דרך ה-Funnel), וב-localhost נשארת רגילה."""
+    """Marks the session cookie Secure when the request came over HTTPS (through the Funnel).
+    On plain http://localhost the cookie stays normal, so local sign-in still works."""
 
     def get_cookie_secure(self, app) -> bool:
         return bool(app.config.get("SESSION_COOKIE_SECURE")) or request.is_secure
 
 
 def check_config(config) -> None:
+    """Refuse to start when nobody could sign in (no mock mode and no Google client ID)."""
     if not config.get("MOCK_AUTH") and not config.get("GOOGLE_CLIENT_ID"):
         raise ConfigError(
             "MOCK_AUTH=0 but GOOGLE_CLIENT_ID is not set, so nobody could sign in.\n"
@@ -32,6 +34,7 @@ def check_config(config) -> None:
 
 
 def create_app(config_object=None, **overrides) -> Flask:
+    """Build the Flask app: load settings, set up the DB, routes, error pages and background jobs."""
     load_dotenv()
     from .config import Config
 
@@ -50,12 +53,14 @@ def create_app(config_object=None, **overrides) -> Flask:
     web_speed.init_app(app)
     _ensure_admin(app)
     _register_blueprints(app)
+    _register_filters(app)
     _register_handlers(app)
     _start_jobs(app)
     return app
 
 
 def _ensure_admin(app: Flask) -> None:
+    """Make sure the main admin (ADMIN_EMAIL) exists before the first request."""
     from .services.users import UserService
 
     conn = db.connect(app.config["DATABASE"])
@@ -66,6 +71,7 @@ def _ensure_admin(app: Flask) -> None:
 
 
 def _register_blueprints(app: Flask) -> None:
+    """Register the route modules. Optional modules that are missing are skipped."""
     from .blueprints import admin, auth, courses
 
     for module in (auth, admin, courses):
@@ -77,11 +83,12 @@ def _register_blueprints(app: Flask) -> None:
         except ModuleNotFoundError:
             continue
         app.register_blueprint(module.bp)
-        if hasattr(module, "page_bp"):  # דפי HTML של תחום שה-bp הראשי שלו הוא API
+        if hasattr(module, "page_bp"):  # HTML pages of a module whose main bp is an API
             app.register_blueprint(module.page_bp)
 
 
 def _start_jobs(app: Flask) -> None:
+    """Start the background threads for recordings and AI grading (not in tests)."""
     if not app.config.get("START_JOB_RUNNER"):
         return
     try:
@@ -99,7 +106,7 @@ HEBREW_MONTHS = ("ינואר", "פברואר", "מרץ", "אפריל", "מאי",
 
 
 def date_he(value: str) -> str:
-    """'2026-11-20 07:28:49' (UTC מ-SQLite) -> '20 בנובמבר 2026' בשעון המקומי."""
+    """'2026-11-20 07:28:49' (UTC, from SQLite) -> '20 בנובמבר 2026' in local time."""
     from datetime import datetime, timezone
 
     try:
@@ -110,19 +117,20 @@ def date_he(value: str) -> str:
 
 
 def _wants_json() -> bool:
+    """True for API calls, which get errors as JSON instead of an HTML page."""
     return request.path.startswith("/api/") or request.is_json
 
 
-def _register_handlers(app: Flask) -> None:
+def _register_filters(app: Flask) -> None:
+    """Template filters for dates, times and grades, and the current user in every template."""
+    from .services.assignments import left_he, when_he
+    from .services.gradebook import fmt_grade, tone
     from .services.llm import fmt_time
 
-    app.before_request(load_current_user)
     app.jinja_env.filters["clock"] = fmt_time
     app.jinja_env.filters["date_he"] = date_he
-    from .services.assignments import left_he, when_he
     app.jinja_env.filters["when_he"] = when_he
     app.jinja_env.filters["left_he"] = left_he
-    from .services.gradebook import fmt_grade, tone
     app.jinja_env.filters["grade"] = fmt_grade
     app.jinja_env.filters["tone"] = tone
 
@@ -130,8 +138,14 @@ def _register_handlers(app: Flask) -> None:
     def inject_user():
         return {"user": current_user(), "mock_auth": app.config["MOCK_AUTH"]}
 
+
+def _register_handlers(app: Flask) -> None:
+    """Load the signed-in user on every request, and turn errors into a message or an error page."""
+    app.before_request(load_current_user)
+
     @app.errorhandler(ServiceError)
     def handle_service_error(err: ServiceError):
+        # A form gets the message as a flash on the page it came from; an API call gets JSON
         if _wants_json():
             return jsonify(ok=False, error=err.message), err.status
         flash(err.message, "error")

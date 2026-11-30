@@ -1,8 +1,8 @@
-"""הרצה מקומית: python run.py
+"""Run locally: python run.py
 
-הפורט: אם PORT מוגדר (בסביבה או ב-.env) משתמשים בו כמו שהוא.
-אחרת מתחילים ב-5001 (ב-macOS פורט 5000 תפוס על ידי AirPlay Receiver)
-ועוברים לפורט הפנוי הבא אם גם הוא תפוס.
+The port: if PORT is set (in the environment or in .env), it is used as is.
+Otherwise start at 5001 (on macOS, port 5000 is taken by AirPlay Receiver)
+and move to the next free port if that one is taken too.
 """
 import os
 import socket
@@ -23,6 +23,7 @@ except ConfigError as err:
 
 
 def _port_is_free(host: str, port: int) -> bool:
+    """Try to bind the port. If that works, nothing else is using it."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         try:
             s.bind((host, port))
@@ -32,6 +33,7 @@ def _port_is_free(host: str, port: int) -> bool:
 
 
 def choose_port(host: str = HOST) -> int:
+    """PORT if it is set, otherwise the first free port from DEFAULT_PORT on."""
     explicit = os.environ.get("PORT")
     if explicit:
         return int(explicit)
