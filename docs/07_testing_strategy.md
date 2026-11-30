@@ -13,7 +13,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 - **Real runs** for what the fakes can't show: Google sign-in, the Tailscale address, and a real recording and a real submission through Whisper and Gemini (see the [tools report](01_tools_report.md)).
 
 ## Test map
-227 tests in 18 files, all passing.
+228 tests in 18 files, all passing.
 
 | Class under test | File | Tests | What it checks |
 |---|---|---|---|
@@ -26,7 +26,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | `RecordingService`, `BackgroundJobRunner`, `LessonSummarizer`, `GeminiProvider` | `test_recordings.py` | 35 | status flow, a failed summary keeps the transcript, retry, drafts hidden from students, editing, private feedback, Gemini retry and fallback |
 | `AssignmentService` | `test_assignments.py` | 11 | late submissions, replacing a file until grades are published, hidden grades, appeals, permissions |
 | `ExamService`, `Gradebook` | `test_gradebook.py` | 14 | weights up to 100%, only published grades count, grade import, solution publishing closes submission, zeros, exam appeals |
-| `AIGradingService`, `SubmissionReviewer`, `ClassComparer` | `test_ai_grading.py` | 9 | suggestions only, approve one or all, class note, copy flag, only new work is reviewed, deductions in the feedback, reading documents |
+| `AIGradingService`, `SubmissionReviewer`, `ClassComparer` | `test_ai_grading.py` | 10 | suggestions only, approve one or all, class note, copy flag, only new work is reviewed, deductions in the feedback, reading documents |
 | `ContentService` | `test_content.py` | 5 | blocks in order, moving, editing, students can't add |
 | `UserService`, `StudentImporter` | `test_users.py` | 11 | CSV and Moodle XLSX import, duplicate and invalid emails, the last admin is protected |
 | `GoogleTokenVerifier`, admin email | `test_google_signin.py` | 16 | signature, audience, expiry, verified email, only registered users, `Secure` cookie over HTTPS, the development-mode strip |

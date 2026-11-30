@@ -14,6 +14,7 @@ import logging
 import queue
 import sqlite3
 import threading
+from pathlib import Path
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -52,15 +53,18 @@ class SubmissionReviewer:
 ההנחיות שקיבלו הסטודנטים:
 {description}
 
+קובץ המטלה (השאלות עצמן, אם יש):
+{assignment_file}
+
 דגשים לבדיקה מהמרצה (אם יש, הם קובעים):
 {guidelines}
 
 פתרון לדוגמה מהמרצה (אם יש, השתמש בו כקנה מידה ולא כתשובה היחידה הנכונה):
 {solution}
 
-ההגשה של הסטודנט ({file_name}):
+ההגשה של הסטודנט (קובץ {file_type}):
 {submission}
-
+{attached}
 החזר JSON בלבד במבנה:
 {{"grade": מספר שלם 0 עד 100,
   "reason": "2 עד 4 משפטים למרצה: מה טוב, מה חסר, ולמה הציון הזה",
@@ -71,26 +75,36 @@ class SubmissionReviewer:
 
 ב-deductions פרט כל הורדה בנפרד, כך שסכום הנקודות יהיה 100 פחות הציון. בציון 100 החזר רשימה ריקה.
 אם המרצה נתן דגשים עם ניקוד, הורד לפיהם.
-אל תמציא דברים שלא מופיעים בהגשה. אם ההגשה ריקה או לא קריאה, תן ציון 0 והסבר."""
+אל תמציא דברים שלא מופיעים בהגשה. אם ההגשה ריקה או לא קריאה, תן ציון 0 והסבר.
+הגשה בכתב יד או סרוקה היא תקינה: קרא אותה בעיון ואל תוריד נקודות על כתב היד, על איכות הסריקה או על העיצוב.
+בדוק כל שאלה לגופה. פתרון נכון ומלא מקבל את מלוא הנקודות גם אם הוא קצר או כתוב בדרך אחרת מהפתרון לדוגמה."""
 
     def __init__(self, provider: LLMProvider):
         self.provider = provider
 
     def review(self, assignment: Assignment, guidelines: str, solution: Document | None,
-               submission: Document) -> Review:
-        """Build the prompt (with the lecturer's focus points and sample solution, if any), ask the model, and check its answer.
-        Scanned files and images are sent as files for the model to read itself.
+               submission: Document, assignment_file: Document | None = None) -> Review:
+        """Build the prompt, ask the model, and check its answer.
+
+        The assignment's own file (the questions), the submission and the sample solution are each sent as the file
+        itself when possible (PDFs, images), so the model reads formulas and handwriting directly. The prompt lists
+        the attached files in order, so the model knows which is which. Only the file type is sent, not its name,
+        because names often hold student ID numbers.
         """
+        attached = [(label, doc) for label, doc in (("קובץ המטלה", assignment_file), ("ההגשה של הסטודנט", submission),
+                                                    ("הפתרון לדוגמה", solution)) if doc and doc.attached]
         prompt = self.PROMPT.format(
             title=assignment.title,
             description=assignment.description or "(אין הנחיות כתובות)",
+            assignment_file=self._part(assignment_file, "(אין)"),
             guidelines=guidelines.strip() or "(אין)",
-            solution=(solution.text[:MAX_SOLUTION_CHARS] if solution and solution.text
-                      else "(מצורף כקובץ)" if solution and solution.blobs else "(אין)"),
-            file_name=submission.name,
-            submission=submission.text or "(הקובץ מצורף, קרא אותו ממנו)",
+            solution=self._part(solution, "(אין)", MAX_SOLUTION_CHARS),
+            file_type=Path(submission.name).suffix.lstrip(".").upper() or "ללא סיומת",
+            submission=self._part(submission, "(ריק)"),
+            attached=("\nהקבצים המצורפים לבקשה, לפי הסדר: " + ", ".join(label for label, _ in attached) + ".\n")
+            if attached else "",
         )
-        files = list(submission.blobs) + (list(solution.blobs) if solution else [])
+        files = [blob for _, doc in attached for blob in doc.blobs]
         data = self.provider.generate_json(prompt, files=files) if files else self.provider.generate_json(prompt)
         try:
             grade = max(0, min(100, int(round(float(data.get("grade", 0))))))
@@ -99,6 +113,15 @@ class SubmissionReviewer:
         return Review(grade, str(data.get("reason", "")).strip(), str(data.get("feedback", "")).strip(),
                       str(data.get("summary", "")).strip(), bool(data.get("off_topic")),
                       tuple(fit_deductions(self._deductions(data.get("deductions"))[:10], 100 - grade)))
+
+    @staticmethod
+    def _part(doc: Document | None, empty: str, limit: int | None = None) -> str:
+        """What the prompt says about one document: points to the attached file, or gives its text."""
+        if doc is None:
+            return empty
+        if doc.attached:
+            return "(מצורף כקובץ. קרא אותו מהקובץ עצמו, כולל נוסחאות וכתב יד)"
+        return (doc.text[:limit] if limit else doc.text) or empty
 
     @staticmethod
     def _deductions(raw) -> list[tuple[float, str]]:
@@ -248,12 +271,13 @@ class AIGradingService:
             return
         solution = (read_document(self.files.path(a.ai_solution_path), a.ai_solution_name)
                     if a.ai_solution_path else None)
+        questions = read_document(self.files.path(a.file_path), a.file_name) if a.file_path else None
         reviewer = SubmissionReviewer(provider)
         failures = 0
         for sid in self.to_review(assignment_id):
             if not self._current(assignment_id, job):
                 return  # cancelled, or a new check started
-            if not self._review_one(a, solution, reviewer, sid):
+            if not self._review_one(a, solution, reviewer, sid, questions):
                 failures += 1
             self.db.execute("UPDATE assignments SET ai_done = ai_done + 1 WHERE id = ? AND ai_job = ?",
                             (assignment_id, job))
@@ -266,14 +290,15 @@ class AIGradingService:
         self._flag_similar(assignment_id)
         self._finish(assignment_id, job, failures)
 
-    def _review_one(self, a: Assignment, solution: Document | None, reviewer: "SubmissionReviewer", sid: int) -> bool:
+    def _review_one(self, a: Assignment, solution: Document | None, reviewer: "SubmissionReviewer", sid: int,
+                    questions: Document | None = None) -> bool:
         """Review one submission and save the AI's suggestion, or the error. Returns False if it failed."""
         sub = self.assignments.get_submission(sid)
         doc = read_document(self.files.path(sub.file_path), sub.file_name)
         try:
             if not doc.readable:
                 raise LLMError(doc.error or "לא הצלחתי לקרוא את הקובץ")
-            r = reviewer.review(a, a.ai_guidelines, solution, doc)
+            r = reviewer.review(a, a.ai_guidelines, solution, doc, questions)
         except LLMError as err:
             self.db.execute("UPDATE submissions SET ai_grade = NULL, ai_error = ?, ai_at = ? WHERE id = ?",
                             (str(err)[:300], self.clock(), sid))

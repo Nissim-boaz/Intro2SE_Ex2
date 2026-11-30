@@ -225,3 +225,21 @@ def test_deductions_always_add_up_to_what_the_grade_lost():
     assert fit_deductions([(25.0, "a"), (15.0, "b")], 40) == [(25.0, "a"), (15.0, "b")]  # already right
     assert fit_deductions([(10.0, "a")], 0) == []  # a grade of 100 has nothing taken off
     assert fit_deductions([], 30) == []  # no list from the model: nothing to show
+
+
+def test_pdfs_and_the_assignment_file_go_to_the_model_as_files(db, people, tmp_path):
+    # text pulled out of a PDF breaks math and handwriting, so the model gets the PDFs themselves
+    files = FileStore(str(tmp_path / "files"))
+    ai = AIGradingService(db, files)
+    pdf = b"%PDF-1.4 " + b"x" * 500
+    a = ai.assignments.create(people["course"].id, "אינפי", "הגשה בזוגות", DUE, "Ex1.pdf",
+                              FileStorage(io.BytesIO(b"%PDF-1.4 questions"), "Ex1.pdf"))
+    ai.assignments.submit(a.id, people["s1"], "212710289_213741051.pdf",
+                          FileStorage(io.BytesIO(pdf), "212710289_213741051.pdf"))
+    llm = FakeLLM()
+    ai.run(a.id, ai.request(a.id), llm)
+    prompt, sent = llm.prompts[0], llm.files[0]
+    assert [m for m, _ in sent] == ["application/pdf", "application/pdf"]
+    assert sent[0][1].endswith(b"questions") and sent[1][1] == pdf  # the questions first, then the submission
+    assert "לפי הסדר: קובץ המטלה, ההגשה של הסטודנט" in prompt
+    assert "212710289" not in prompt  # the file name (often ID numbers) doesn't leave the server

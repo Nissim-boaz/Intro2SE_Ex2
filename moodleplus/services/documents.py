@@ -16,7 +16,6 @@ IMAGE_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", 
               ".gif": "image/gif"}
 MAX_TEXT = 60_000            # characters per file, so the request to Gemini isn't huge
 MAX_BLOB = 15 * 1024 * 1024  # a PDF or an image sent as is
-MIN_PDF_TEXT = 200           # less text than this in a PDF: probably scanned, so Gemini gets the file itself
 
 
 @dataclass
@@ -27,6 +26,11 @@ class Document:
     text: str = ""
     blobs: list[tuple[str, bytes]] = field(default_factory=list)  # (mime, bytes)
     error: str = ""
+
+    @property
+    def attached(self) -> bool:
+        """Gemini gets the file itself, so the prompt should point to it instead of the extracted text."""
+        return bool(self.blobs)
 
     @property
     def readable(self) -> bool:
@@ -56,9 +60,15 @@ def read_document(path: Path, name: str) -> Document:
 def _read_by_type(doc: Document, ext: str, data: bytes) -> None:
     """Fill doc.text or doc.blobs by the file type, or set doc.error for a type the AI can't read."""
     if ext == ".pdf":
-        doc.text = _pdf_text(data)
-        if len(doc.text.strip()) < MIN_PDF_TEXT and len(data) <= MAX_BLOB:
+        # The PDF itself goes to Gemini: text pulled out of a PDF breaks math (fractions, integrals, powers),
+        # and is junk for handwriting or scans. The text is kept for the local similarity check.
+        if len(data) <= MAX_BLOB:
             doc.blobs.append(("application/pdf", data))
+        try:
+            doc.text = _pdf_text(data)
+        except Exception:  # pypdf can't read every PDF; Gemini may still read the file itself
+            if not doc.blobs:
+                raise
     elif ext in (".docx", ".pptx"):
         doc.text = _office_text(data, ext)
     elif ext == ".zip":
