@@ -112,13 +112,7 @@ class ChatService:
         ids = [r["id"] for r in rows]
         reactions = self._reactions_for(ids, viewer)
         replies = self._reply_previews([r["reply_to_id"] for r in rows if r["reply_to_id"]], viewer)
-        marks = ",".join("?" * len(ids))
-        stars = {r[0] for r in self.db.execute(
-            f"SELECT message_id FROM message_stars WHERE user_id = ? AND message_id IN ({marks})", [viewer.id, *ids])}
-        views = [self._view(r, viewer, reactions.get(r["id"]), replies.get(r["reply_to_id"])) for r in rows]
-        for v in views:
-            v["starred"] = v["id"] in stars and not v["deleted"]
-        return views
+        return [self._view(r, viewer, reactions.get(r["id"]), replies.get(r["reply_to_id"])) for r in rows]
 
     def _fetch(self, course_id: int, since: float | None, limit: int, from_id: int | None) -> list:
         """The message rows, oldest first: the last `limit`, or `limit` from from_id on. since: only changed ones."""
@@ -140,7 +134,7 @@ class ChatService:
 
     @staticmethod
     def _brief(r, viewer: User) -> dict:
-        """A short form of a message for the starred and search lists, with the same anonymous-sender masking."""
+        """A short form of a message for the search results, with the same anonymous-sender masking."""
         return {
             "id": r["id"],
             "text": r["body"] or r["question"] or "",
@@ -149,30 +143,6 @@ class ChatService:
             "mine": r["sender_id"] == viewer.id,
             "sender_name": SenderMask.name_for(viewer, r["sender_id"], r["sender_name"], bool(r["is_anonymous"])),
         }
-
-    # ---------- stars: personal bookmarks, like WhatsApp ----------
-    def set_star(self, message_id: int, user: User, starred: bool) -> None:
-        """Star or unstar a message for this user."""
-        row = self.get_row(message_id)
-        if starred and row["deleted"]:
-            raise ValidationError("אי אפשר לסמן הודעה שנמחקה")
-        if starred:
-            self.db.execute("INSERT OR IGNORE INTO message_stars (user_id, message_id, starred_at) VALUES (?, ?, ?)",
-                            (user.id, message_id, time.time()))
-        else:
-            self.db.execute("DELETE FROM message_stars WHERE user_id = ? AND message_id = ?", (user.id, message_id))
-        self.db.commit()
-
-    def starred(self, course_id: int, viewer: User) -> list[dict]:
-        """The messages the viewer starred in the course, newest first, with the same anonymous-sender masking."""
-        rows = self.db.execute(
-            "SELECT m.id, m.body, m.created_at, m.sender_id, m.is_anonymous, u.name AS sender_name, p.question "
-            "FROM message_stars s JOIN messages m ON m.id = s.message_id JOIN users u ON u.id = m.sender_id "
-            "LEFT JOIN polls p ON p.id = m.poll_id "
-            "WHERE s.user_id = ? AND m.course_id = ? AND m.deleted = 0 ORDER BY m.id DESC",
-            (viewer.id, course_id),
-        ).fetchall()
-        return [self._brief(r, viewer) for r in rows]
 
     # ---------- pinned messages (course lecturer only; the route checks who) ----------
     MAX_PINS = 3

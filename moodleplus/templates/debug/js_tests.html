@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}בדיקות קוד הצליל · Moodle+{% endblock %}
+{% block main_class %}page-narrow{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>בדיקות קוד הצליל</h1>
+    <p class="muted">בדיקות אוטומטיות לקידוד ולפענוח של קוד הנוכחות, בלי מיקרופון ובלי רמקול. כדאי לפתוח את הדף גם בטלפון, כי הדפדפן של הטלפון הוא זה שמפענח.</p>
+  </div>
+</div>
+<section class="panel stack">
+  <div class="panel-head" style="margin:0"><h2>תוצאות</h2><span class="pill" id="js-tests-summary">רץ…</span></div>
+  <ol class="debug-log js-tests" id="js-tests" dir="ltr"></ol>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/audio_protocol.js') }}"></script>
+<script src="{{ url_for('static', filename='js/audio_emitter.js') }}"></script>
+<script src="{{ url_for('static', filename='js/audio_listener.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tests/audio_tests.js') }}"></script>
+{% endblock %}

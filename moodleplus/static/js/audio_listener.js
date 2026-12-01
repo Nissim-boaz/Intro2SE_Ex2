@@ -108,16 +108,7 @@ class AudioTokenListener {
     const band = Array.from(s.subarray(this.noiseRange[0], this.noiseRange[1])).sort((a, b) => a - b);
     const floor = band[Math.floor(band.length / 2)];
     const levels = this.targets.map((bin) => Math.max(s[bin - 1], s[bin], s[bin + 1]) - floor);
-    let best = 0;
-    for (let i = 1; i < levels.length; i++) if (levels[i] > levels[best]) best = i;
-    const symbol = levels[best] >= this.thresholdDb ? best - 1 : null; // -1 sync, 0..7 data, null silence
-
-    const t = performance.now() - this.lagMs;
-    this.history.push({ t, levels });
-    while (this.history.length && this.history[0].t < t - 1500) this.history.shift();
-
-    this._trackSync(symbol === -1, t);
-    this._maybeDecode(t);
+    const { best, symbol } = this._process(levels, performance.now() - this.lagMs);
 
     const now = performance.now();
     if (now - this.lastLevelAt > 100) {
@@ -126,6 +117,21 @@ class AudioTokenListener {
       for (let i = this.noiseRange[0]; i < this.noiseRange[1]; i++) if (s[i] > s[peakBin]) peakBin = i;
       this.onLevel({ snr: Math.max(0, levels[best]), peakHz: Math.round(peakBin * this.binHz), levels, symbol });
     }
+  }
+
+  // The decoding step for one reading, with no microphone involved, so tests can feed it made-up levels.
+  // levels: dB above the noise floor for [sync, data 0..7]. t: the reading's time in ms.
+  _process(levels, t) {
+    let best = 0;
+    for (let i = 1; i < levels.length; i++) if (levels[i] > levels[best]) best = i;
+    const symbol = levels[best] >= this.thresholdDb ? best - 1 : null; // -1 sync, 0..7 data, null silence
+
+    this.history.push({ t, levels });
+    while (this.history.length && this.history[0].t < t - 1500) this.history.shift();
+
+    this._trackSync(symbol === -1, t);
+    this._maybeDecode(t);
+    return { best, symbol };
   }
 
   // When a sync tone that lasted long enough ends, the data slots start SYNC_MS after it began.

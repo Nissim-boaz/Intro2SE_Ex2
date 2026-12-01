@@ -73,7 +73,7 @@ All tables are in `moodleplus/schema.sql`:
 - Users and access: `users`, `signup_requests`, `app_settings`, `requests`, `request_messages`
 - Courses: `courses`, `enrollments`, `content_blocks`
 - Attendance: `lessons`, `attendance_samples`, `attendance_records`, `attendance_attempts`, `attendance_appeals`
-- Chat and polls: `messages`, `message_reactions`, `message_reads`, `message_stars`, `chat_themes`, `polls`, `poll_options`, `poll_votes`
+- Chat and polls: `messages`, `message_reactions`, `message_reads`, `polls`, `poll_options`, `poll_votes`
 - Recordings: `recordings`
 - Assignments and grades: `assignments`, `submissions`, `assignment_zeros`, `exams`, `exam_grades`
 
@@ -82,8 +82,8 @@ How each feature in the brief maps to the requirements, the use cases and the te
 
 | Feature in the brief | Requirements | Use cases | Tests |
 |---|---|---|---|
-| 1. Attendance and a spreadsheet (main) | FR-4 to FR-12 | UC-1, UC-2, UC-7, UC-8 | `test_tokens.py`, `test_attendance.py`, `test_attendance_appeals.py`, and the sound check in a room |
-| 2. Comments and suggestions | FR-13 to FR-15, FR-3 | UC-3 | `test_chat.py`, `test_chat_personal.py`, `test_requests.py` |
+| 1. Attendance and a spreadsheet (main) | FR-4 to FR-12 | UC-1, UC-2, UC-7, UC-8 | `test_tokens.py`, `test_attendance.py`, `test_attendance_appeals.py`, the browser tests at `/debug/js-tests`, and the sound check in a room |
+| 2. Comments and suggestions | FR-13 to FR-15, FR-3 | UC-3 | `test_chat.py`, `test_requests.py` |
 | 3. On-the-spot polls | FR-16 | UC-4, UC-9 | `test_polls.py` |
 | 4. Summary of a lesson recording | FR-17 to FR-19 | UC-6, UC-10 | `test_recordings.py`, and a real recording through Whisper and Gemini |
 | 5. AI review of homework with a class comparison | FR-20 to FR-23 | UC-5, UC-11 | `test_ai_grading.py`, `test_assignments.py`, and a real submission through Gemini |

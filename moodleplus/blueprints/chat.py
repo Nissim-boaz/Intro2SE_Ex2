@@ -1,15 +1,12 @@
 """The chat API. The browser polls every 2.5 seconds."""
 import time
 
-from flask import Blueprint, current_app, jsonify, render_template, request, send_file
+from flask import Blueprint, jsonify, render_template, request
 
 from ..db import get_db
 from ..errors import Forbidden, ValidationError
 from ..security import current_user, login_required
-from ..errors import NotFound
 from ..services.chat import ChatService, ReactionService, ReadReceiptService
-from ..services.chat_themes import BUBBLES, WALLPAPERS, ChatThemeService
-from ..services.content import FileStore
 from ..services.courses import CourseService, EnrollmentService
 from ..services.polls import PollService
 
@@ -25,10 +22,6 @@ OVERLAP_SECONDS = 1.0
 def _chat() -> ChatService:
     db = get_db()
     return ChatService(db, poll_reader=PollService(db))
-
-
-def _themes() -> ChatThemeService:
-    return ChatThemeService(get_db(), FileStore(current_app.config["UPLOAD_DIR"]))
 
 
 def _require_member_of_message(message_id: int):
@@ -57,10 +50,7 @@ def page(course_id: int):
         members=len(enrollments.members(course_id)),
         locked=ChatService(db).is_locked(course_id),
         can_pin=role in ("lecturer", "admin"),  # the course's lecturer and the admins pin
-        theme=_themes().get(current_user(), course_id),
         embed=request.args.get("embed") == "1",  # loaded inside the course page, which slides it in
-        wallpapers=WALLPAPERS,
-        bubbles=BUBBLES,
     )
 
 
@@ -175,62 +165,6 @@ def react(message_id: int):
 def who_reacted(message_id: int):
     _require_member_of_message(message_id)
     return jsonify(ok=True, reactions=ReactionService(get_db()).who(message_id))
-
-
-# ---------- stars ----------
-@bp.post("/messages/<int:message_id>/star")
-@login_required
-def star(message_id: int):
-    """Star or unstar a message. Stars are personal: only the user sees them."""
-    _require_member_of_message(message_id)
-    starred = bool((request.get_json(silent=True) or {}).get("starred"))
-    _chat().set_star(message_id, current_user(), starred)
-    return jsonify(ok=True, starred=starred)
-
-
-@bp.get("/courses/<int:course_id>/chat/starred")
-@login_required
-def starred(course_id: int):
-    _require_member(course_id)
-    return jsonify(ok=True, results=_chat().starred(course_id, current_user()))
-
-
-# ---------- personal look: wallpaper and the colour of my own messages ----------
-def _theme_json(theme, course_id: int) -> dict:
-    """The theme as the browser needs it. ?v= changes with each new image, so the browser doesn't show an old one."""
-    return {"wallpaper": theme.wallpaper, "bubble": theme.bubble, "custom_here": theme.custom_here,
-            "image_url": f"/api/courses/{course_id}/chat/wallpaper?v={theme.image_version}" if theme.image_path else ""}
-
-
-@bp.post("/courses/<int:course_id>/chat/theme")
-@login_required
-def save_theme(course_id: int):
-    """Save or reset the look. JSON, or multipart when an image is uploaded.
-    scope: "here" (only this chat) or "all" (all my chats)."""
-    _require_member(course_id)
-    data = request.get_json(silent=True) if request.is_json else request.form
-    everywhere = (data.get("scope") or "here") == "all"
-    if data.get("reset"):
-        theme = _themes().reset(current_user(), course_id, everywhere)
-    else:
-        upload = request.files.get("image")
-        theme = _themes().save(current_user(), course_id, everywhere,
-                               wallpaper=data.get("wallpaper") or None, bubble=data.get("bubble") or None,
-                               image_name=upload.filename if upload else "", image=upload)
-    return jsonify(ok=True, **_theme_json(theme, course_id))
-
-
-@bp.get("/courses/<int:course_id>/chat/wallpaper")
-@login_required
-def wallpaper(course_id: int):
-    """The signed-in user's wallpaper image. Each user gets only their own."""
-    _require_member(course_id)
-    path = _themes().image_file(current_user(), course_id)
-    if path is None or not path.exists():
-        raise NotFound("אין תמונת רקע")
-    response = send_file(path, max_age=60 * 60 * 24 * 30)
-    response.headers["Cache-Control"] = "private, max-age=2592000"
-    return response
 
 
 @bp.get("/courses/<int:course_id>/chat/unread")

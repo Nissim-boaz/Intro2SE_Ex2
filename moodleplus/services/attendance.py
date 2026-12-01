@@ -4,13 +4,13 @@ A check-in is based only on the sound code: the lecturer's computer plays a code
 and the student's phone decodes it and sends it to the server. No valid code, no check-in, but the lecturer
 can mark a student by hand in the lesson report.
 """
-import csv
 import io
 import sqlite3
 from dataclasses import dataclass
 
 from ..errors import NotFound, ServiceError, ValidationError
 from ..models import User
+from .spreadsheet import SafeCsvWriter
 from .tokens import AudioTokenService, TokenClock
 
 MAX_SAMPLES = 5
@@ -360,7 +360,7 @@ class AttendanceReport:
         """The report as a CSV. utf-8-sig (with a BOM) so Excel shows the Hebrew correctly."""
         samples, rows = self.build(lesson.id, students)
         out = io.StringIO()
-        w = csv.writer(out)
+        w = SafeCsvWriter(out)
         w.writerow(["שם", "מייל"] + [f"דגימה {s.seq}" for s in samples] + ["אחוז נוכחות"])
         for row in rows:
             w.writerow(

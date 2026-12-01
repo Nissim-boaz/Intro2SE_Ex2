@@ -5,7 +5,7 @@ Moodle+ is a course website in Hebrew, designed for phones first. The main featu
 
 ## Results
 - All five features in the brief work in the app, plus admin screens, sign-up requests, a gradebook with weights, and appeals.
-- 242 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
+- 258 pytest tests and 12 browser tests of the sound code pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
 - Real runs worked: attendance by sound in an auditorium, both with the computer's own speaker and with an external speaker; Google sign-in, a permanent HTTPS address through Tailscale Funnel, a lesson recording through ffmpeg, Whisper and Gemini, and an AI review of a real submission.
 
 ## What worked well
@@ -19,6 +19,7 @@ Moodle+ is a course website in Hebrew, designed for phones first. The main featu
 - The Gemini free tier can be overloaded (we saw 503 errors), so the client retries and then falls back to a second model.
 - On the free tier Google may use the content, so recordings with sensitive information shouldn't be uploaded.
 - We chose polling (every 2.5 seconds in the chat) over sockets, to keep it simple.
+- To keep it simple (KISS), we removed two chat extras the brief didn't ask for: a personal wallpaper and message colour, and starred messages. The chat keeps what comments and suggestions need: replies, reactions, anonymous messages, search, pins and polls.
 
 ## Future work
 Sockets instead of polling, hosting on a server with backups, an option for a local AI model, and more languages.

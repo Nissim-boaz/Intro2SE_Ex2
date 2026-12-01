@@ -18,7 +18,8 @@ class Config:
     SESSION_COOKIE_SAMESITE = "Lax"  # blocks POSTs from other sites (basic CSRF protection)
     SESSION_COOKIE_HTTPONLY = True
 
-    MOCK_AUTH = _flag("MOCK_AUTH", "1")
+    # Off unless .env turns it on: a missing setting must not open sign-in with no authentication
+    MOCK_AUTH = _flag("MOCK_AUTH", "0")
     GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
     ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@example.com")
     # The permanent address from outside (Tailscale Funnel). Printed when the server starts

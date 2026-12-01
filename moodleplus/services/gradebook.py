@@ -5,7 +5,6 @@ A missing grade doesn't count. Someone who should get 0 gets it from the lecture
 """
 from __future__ import annotations
 
-import csv
 import io
 import sqlite3
 import time
@@ -16,6 +15,7 @@ from typing import Callable
 from ..errors import NotFound, ValidationError
 from ..models import User
 from .assignments import HEBREW_MONTHS
+from .spreadsheet import SafeCsvWriter
 from .users import StudentImporter, UserService
 
 KINDS = {"exam": "מבחן", "quiz": "בוחן", "assignment": "מטלה"}
@@ -457,7 +457,7 @@ class Gradebook:
         """The grade table as a CSV that opens in Excel."""
         components, rows = self.table(course_id)
         out = io.StringIO()
-        w = csv.writer(out)
+        w = SafeCsvWriter(out)
         w.writerow(["שם", "מייל"] + [f"{c.title} ({fmt_grade(c.weight)}%)" for c in components]
                    + ["ציון משוקלל", "אחוז מהציון הסופי"])
         for row in rows:

@@ -38,6 +38,7 @@ A working, phone-first web app for a class. It makes attendance simple and adds 
 - The server runs on our own computer and is reached over HTTPS through Tailscale Funnel.
 - Free tiers only (Gemini, Tailscale).
 - No integration with Moodle, Zoom or university systems.
+- A change from the brief: the brief says students and lecturers both get an AI review of homework. Here only the lecturer starts the review, and a student sees it after the lecturer approves and publishes the grades. A student can't ask for a review alone, so an AI mistake never reaches a student without a lecturer checking it first.
 
 ## Risks
 | Risk | What we do about it |

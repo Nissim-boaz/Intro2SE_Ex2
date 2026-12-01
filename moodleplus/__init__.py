@@ -23,13 +23,30 @@ class _SessionInterface(SecureCookieSessionInterface):
         return bool(app.config.get("SESSION_COOKIE_SECURE")) or request.is_secure
 
 
+# Secrets that are public (in the code or in .env.example). Anyone who knows the secret can forge a session
+# for any user, admin included, and compute the attendance code without hearing the sound
+KNOWN_SECRETS = {"dev-secret-change-me", "change-me-to-a-long-random-string"}
+MIN_SECRET_LENGTH = 32
+
+
 def check_config(config) -> None:
-    """Refuse to start when nobody could sign in (no mock mode and no Google client ID)."""
+    """Refuse to start when nobody could sign in (no mock mode and no Google client ID),
+    or when real sign-in is on with a secret that is missing, public or short."""
     if not config.get("MOCK_AUTH") and not config.get("GOOGLE_CLIENT_ID"):
         raise ConfigError(
             "MOCK_AUTH=0 but GOOGLE_CLIENT_ID is not set, so nobody could sign in.\n"
             "Put the OAuth Client ID from Google Cloud Console in .env (GOOGLE_CLIENT_ID=...),\n"
             "or set MOCK_AUTH=1 for development."
+        )
+    secret = config.get("SECRET_KEY") or ""
+    if not config.get("MOCK_AUTH") and not config.get("TESTING") and (
+        secret in KNOWN_SECRETS or len(secret) < MIN_SECRET_LENGTH
+    ):
+        raise ConfigError(
+            f"SECRET_KEY is missing, public or shorter than {MIN_SECRET_LENGTH} characters.\n"
+            "With a known secret anyone can sign in as the admin and check in without the sound.\n"
+            "Create one with: python -c \"import secrets; print(secrets.token_hex(32))\"\n"
+            "and put it in .env (SECRET_KEY=...)."
         )
 
 

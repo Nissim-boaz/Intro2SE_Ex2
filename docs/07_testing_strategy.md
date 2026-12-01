@@ -5,6 +5,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 
 ## Approach
 - **Automated tests with pytest** (`pytest -q`). Each test gets a new temporary SQLite database (`tests/conftest.py`). Most tests call the services directly; route tests use the Flask test client to check permissions and responses.
+- **Automated tests of the sound code in the browser** (`/debug/js-tests`). `static/js/tests/audio_tests.js` checks the protocol, the listener's decoding and the emitter's schedule with no microphone and no speaker: the listener gets made-up readings every 12 ms, and the emitter plays into a fake oscillator that records what it was told. They need no extra tools (no Node), and they can run in the phone's own browser, which is the one that decodes in class.
 - **Fakes instead of outside systems:**
   - `FakeClock` (`tests/fakes.py`) moves time forward by hand, so the 4-second windows, the 8-second code life and sample closing are exact.
   - `FakeTranscriber` and `FakeLLM` (in `test_recordings.py` and `test_ai_grading.py`) replace Whisper and Gemini.
@@ -16,15 +17,17 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | Level | What | How |
 |---|---|---|
 | Unit | One service class and its rules | pytest, a temporary database, fakes for time, AI and Google |
+| Unit (browser) | `AudioProtocol`, `AudioTokenListener`, `AudioTokenEmitter` | `/debug/js-tests`, made-up readings and a fake oscillator |
 | Integration | Routes, permissions, sign-in, the response a page gets | pytest with the Flask test client |
 | System (manual) | The whole app on real devices: sound in a room, Google sign-in, Tailscale, Whisper and Gemini | By hand, with phones and the classroom computer |
 
 ## What is not covered by automated tests, and why
-- **The JavaScript in the browser** (playing and decoding the sound, the chat screen). It depends on a real speaker, a real microphone and the phone's browser, so it is checked by hand on phones, with the `/debug/audio` page. The server side of every request it makes is tested.
+- **The real speaker and microphone.** The decoding logic is tested in the browser, but whether a phone hears the signal depends on the room, the speaker and the phone, so it is checked by hand with the `/debug/audio` page.
+- **The chat screen in the browser.** The server side of every request it makes is tested, and the screen itself is checked by hand.
 - **The quality of the AI output.** A test can check the format and the rules (deductions that add up to what the grade lost, a suggestion that stays hidden until the lecturer approves it), but not whether a summary is good. We checked that on a real recording and a real submission.
 
 ## Test map
-242 tests in 19 files, all passing.
+258 pytest tests in 20 files and 12 browser tests, all passing.
 
 | Class under test | File | Tests | What it checks |
 |---|---|---|---|
@@ -32,7 +35,6 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | `AttendanceService`, `AttendanceReport` | `test_attendance.py` | 26 | 5-sample limit, one open sample per course, replayed and wrong codes, lockout after 5, closing time, duplicates, manual marks, report percentages, CSV with BOM, old records migrated |
 | `AttendanceAppealService` | `test_attendance_appeals.py` | 4 | appeal only after closing and only once, accept marks present, reject without a reason |
 | `ChatService`, `SenderMask`, `ReactionService`, `ReadReceiptService` | `test_chat.py` | 40 | anonymity by role (including replies, search and pins), one reaction per user, deleting, read receipts, locking, pins (up to 3), search |
-| Stars and chat themes | `test_chat_personal.py` | 6 | stars are personal and keep anonymity, theme scope |
 | `PollService` | `test_polls.py` | 13 | one vote per user that can be changed, the creator doesn't vote, anonymous and open polls, only lecturers create |
 | `RecordingService`, `BackgroundJobRunner`, `LessonSummarizer`, `GeminiProvider` | `test_recordings.py` | 35 | status flow, a failed summary keeps the transcript, retry, drafts hidden from students, editing, private feedback, Gemini retry and fallback |
 | `AssignmentService` | `test_assignments.py` | 11 | late submissions, replacing a file until grades are published, hidden grades, appeals, permissions |
@@ -47,6 +49,9 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | Public pages | `test_pages.py` | 3 | privacy and terms pages are open to everyone |
 | Static files (`web_speed.py`) | `test_web_speed.py` | 2 | versioned files with long caching, compressed text |
 | Display names (`models.py`) | `test_names.py` | 10 | the greeting and the avatar letter skip titles like ד״ר, פרופ׳ and מר |
+| Browser tests of the sound code (served and in sync with the server) | `test_js_tests.py` | 2 | the page loads the sound scripts and their tests; the JS test vectors are the server's own encoding |
+| `AudioProtocol`, `AudioTokenListener`, `AudioTokenEmitter` (in the browser) | `static/js/tests/audio_tests.js` | 12 | every server vector decodes, all 4096 codes round trip, a broken check symbol or length is refused, the tones fall in separate FFT bins, two frames fit in a code window, a code needs two identical reads, an echo doesn't change it, a quiet tone is ignored, the emitter's tones and timing |
+| Start-up checks, `SafeCsvWriter` | `test_safe_setup.py` | 20 | real sign-in refuses a missing, public or short secret; mock sign-in is off when the setting is missing; names that Excel would run as formulas are exported as text in the attendance and grade CSVs |
 
 ## Checking the sound in a room
 The speaker and the microphone are checked by hand in the room, since automated tests can't reach them:

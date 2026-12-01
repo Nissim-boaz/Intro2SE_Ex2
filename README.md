@@ -66,7 +66,6 @@ moodleplus/
     attendance.py    AttendanceService, AttendanceReport
     attendance_appeals.py AttendanceAppealService
     chat.py          ChatService, SenderMask, ReactionService, ReadReceiptService
-    chat_themes.py   ChatThemeService (wallpaper and message colour per user)
     polls.py         PollService
     requests.py      RequestService (requests to the admins)
     signups.py       SignupService (sign-up requests an admin approves)
@@ -77,6 +76,7 @@ moodleplus/
     documents.py     read_document (submission files as text or as files for Gemini), similarity
   blueprints/        thin routes: read the request, call a service, return a template or JSON
   static/js/         audio_emitter.js (AudioTokenEmitter), audio_listener.js (AudioTokenListener), chat.js and more
+  static/js/tests/   audio_tests.js: browser tests of the sound code, run at /debug/js-tests
 tests/               pytest tests for every service
 seed.py              demo data
 ```
@@ -92,6 +92,7 @@ python -m venv venv
 venv\Scripts\activate            # on Mac or Linux: source venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env           # on Mac or Linux: cp
+python -c "import secrets; print(secrets.token_hex(32))"   # put the result in .env as SECRET_KEY
 python seed.py --reset           # sample data: a lecturer, the students in data/students.csv, a course with content, assignments, chat and a poll
 python run.py
 ```
@@ -104,8 +105,8 @@ Important settings in `.env`:
 
 | Variable | What it does |
 | --- | --- |
-| `SECRET_KEY` | The secret the tokens and the session are derived from. It must be long and random |
-| `MOCK_AUTH` | `1` shows the role picker with no authentication (development), `0` leaves only Google |
+| `SECRET_KEY` | The secret the tokens and the session are derived from. With `MOCK_AUTH=0` the server refuses to start if it is missing, shorter than 32 characters, or one of the public examples |
+| `MOCK_AUTH` | `1` shows the role picker with no authentication (development), `0` leaves only Google. If it isn't set, it is off |
 | `GOOGLE_CLIENT_ID` | The OAuth Client ID from Google Cloud Console. With `MOCK_AUTH=0` the server refuses to start without it |
 | `ADMIN_EMAIL` | The main admin's Google address. Its email can only be changed here, not in the users screen |
 | `PUBLIC_URL` | The permanent address from outside, for example `https://my-pc.tailnet-name.ts.net`. Printed on start |
@@ -169,4 +170,6 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 242 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+The sound code that runs on the phone has 12 more tests that run in the browser: start the site and open `/debug/js-tests`, on a computer or on a phone. They need no microphone, no speaker and no extra tools.
+
+There are 258 pytest tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, permissions, refusing a public secret, and CSV exports that Excel can't run as formulas.
