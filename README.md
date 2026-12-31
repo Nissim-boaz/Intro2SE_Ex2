@@ -43,7 +43,7 @@ The five features from the brief:
 1. **Attendance (the main feature).** The lecturer opens a sample, and the classroom computer plays a high-frequency signal that carries a code that changes every 4 seconds. Students scan the QR code on the screen, which takes them to the course's attendance tab (after Google sign-in if needed), and tap "בצע נוכחות" (check in). The QR is only a shortcut: checking in still needs the sound code, so a photo of it sent outside the room is not enough. Then the phone decodes the code and sends it, and their names appear live on the projected screen. The lecturer can mark a student by hand, a student can appeal a missed sample, and the lesson report exports to a CSV that opens in Excel.
 2. **Comments and suggestions.** A WhatsApp-style chat for each course, with replies, reactions and search. A message can be sent anonymously, and then only the admin can see who sent it. Students can also send requests to the admins.
 3. **Polls.** The lecturer creates a poll in the chat, anonymous or open, and the results update live.
-4. **Recording summaries.** The lecturer uploads a recording. faster-whisper transcribes it on the local machine, and Gemini writes a summary, key points and chapters with timestamps. The lecturer can edit the draft before publishing it.
+4. **Recording summaries.** The lecturer uploads a recording, also one of several hours. The upload goes in small pieces and continues after a dropped connection. Gemini transcribes the audio in parts of about five minutes (faster-whisper on the local machine is the backup), and then writes a summary, key points and chapters with timestamps. The lecturer can edit the draft before publishing it.
 5. **Homework review.** Gemini reads each submission, suggests a grade and feedback that lists the point deductions, and adds a note relative to the rest of the class. A local text comparison flags submissions that look copied. The lecturer approves every suggestion, and students see nothing until the grades are published.
 
 Beyond the brief there is also a gradebook with exams, quizzes and weighted grades, and appeals on grades.
@@ -71,7 +71,9 @@ moodleplus/
     requests.py      RequestService (requests to the admins)
     signups.py       SignupService (sign-up requests an admin approves)
     recordings.py    RecordingService, BackgroundJobRunner
-    transcription.py Transcriber, WhisperTranscriber, AudioExtractor
+    recording_uploads.py RecordingUploads (upload in pieces that can be continued)
+    transcription.py Transcriber, GeminiTranscriber, WhisperTranscriber, FallbackTranscriber, AudioExtractor
+    long_transcription.py AudioSplitter, ChunkedTranscription (long recordings in parts)
     llm.py           LLMProvider, GeminiProvider, LessonSummarizer, LessonFeedbackWriter
     ai_grading.py    AIGradingService, SubmissionReviewer, ClassComparer, AIGradingRunner
     documents.py     read_document (submission files as text or as files for Gemini), similarity
@@ -111,9 +113,11 @@ Important settings in `.env`:
 | `PUBLIC_URL` | The permanent address from outside, for example `https://my-pc.tailnet-name.ts.net`. Printed on start |
 | `GEMINI_API_KEY` | A free key from [Google AI Studio](https://aistudio.google.com/apikey) |
 | `GEMINI_MODEL` | The default is `gemini-3.8-flash` |
+| `TRANSCRIBER` | `gemini` (the default) sends the audio to Google and uses Whisper only when Google can't answer. `whisper` keeps the audio on this computer |
 | `WHISPER_MODEL` | The default is `small`. Use `base` for faster transcription |
+| `MAX_RECORDING_GB` | The largest recording that can be uploaded. The default is `8` |
 
-On the first upload, faster-whisper downloads the model (about 460 MB), and it is cached after that.
+The first time Whisper is needed, faster-whisper downloads the model (about 460 MB), and it is cached after that.
 
 Note: on the Gemini free tier, Google may use the content to improve its models, so don't upload recordings with sensitive information.
 
@@ -169,4 +173,4 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 242 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+There are 267 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.

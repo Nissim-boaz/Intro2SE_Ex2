@@ -24,7 +24,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 - **The quality of the AI output.** A test can check the format and the rules (deductions that add up to what the grade lost, a suggestion that stays hidden until the lecturer approves it), but not whether a summary is good. We checked that on a real recording and a real submission.
 
 ## Test map
-242 tests in 19 files, all passing.
+267 tests in 20 files, all passing.
 
 | Class under test | File | Tests | What it checks |
 |---|---|---|---|
@@ -35,6 +35,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | Stars and chat themes | `test_chat_personal.py` | 6 | stars are personal and keep anonymity, theme scope |
 | `PollService` | `test_polls.py` | 13 | one vote per user that can be changed, the creator doesn't vote, anonymous and open polls, only lecturers create |
 | `RecordingService`, `BackgroundJobRunner`, `LessonSummarizer`, `GeminiProvider` | `test_recordings.py` | 35 | status flow, a failed summary keeps the transcript, retry, drafts hidden from students, editing, private feedback, Gemini retry and fallback |
+| `RecordingUploads`, `AudioSplitter`, `ChunkedTranscription`, `GeminiTranscriber`, `FallbackTranscriber` | `test_long_recordings.py` | 25 | continuing a cut-off upload, private uploads, size and disk limits, cuts at quiet moments with nothing lost, a retry transcribes only the missing parts, waiting when Gemini is busy, impossible transcripts refused, the local backup |
 | `AssignmentService` | `test_assignments.py` | 11 | late submissions, replacing a file until grades are published, hidden grades, appeals, permissions |
 | `ExamService`, `Gradebook` | `test_gradebook.py` | 14 | weights up to 100%, only published grades count, grade import, solution publishing closes submission, zeros, exam appeals |
 | `AIGradingService`, `SubmissionReviewer`, `ClassComparer` | `test_ai_grading.py` | 10 | suggestions only, approve one or all, class note, copy flag, only new work is reviewed, deductions in the feedback, reading documents |

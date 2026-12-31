@@ -41,7 +41,11 @@ class Config:
     GEMINI_FALLBACK_MODELS = [
         m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite").split(",") if m.strip()
     ]
+    # Who transcribes recordings: "gemini" (fast; Whisper is the backup) or "whisper" (the audio stays on this computer)
+    TRANSCRIBER = os.environ.get("TRANSCRIBER", "gemini").strip().lower()
+    GEMINI_TRANSCRIBE_MODEL = os.environ.get("GEMINI_TRANSCRIBE_MODEL", "gemini-transcribe-1")
     WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "small")
+    MAX_RECORDING_BYTES = int(float(os.environ.get("MAX_RECORDING_GB", "8")) * 1024 ** 3)
     START_JOB_RUNNER = True
 
 

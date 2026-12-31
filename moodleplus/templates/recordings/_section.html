@@ -46,13 +46,20 @@
 
 {% if can_manage %}
 <dialog id="upload-recording">
-  <form method="post" action="{{ url_for('recordings.upload', course_id=course.id) }}" enctype="multipart/form-data" class="dialog-body" id="upload-form">
+  <form method="post" action="{{ url_for('recordings.upload', course_id=course.id) }}" enctype="multipart/form-data" class="dialog-body" id="upload-form"
+        data-uploads-url="{{ url_for('recordings.start_upload', course_id=course.id) }}">
     <h2>הקלטה חדשה</h2>
     <label>שם ההקלטה<input type="text" name="title" placeholder="שיעור 5: תבניות עיצוב"></label>
     <label>קובץ וידאו או אודיו<input type="file" name="file" accept="video/*,audio/*" required></label>
-    <p class="xsmall muted">התמלול רץ על המחשב הזה, והסיכום נכתב עם Gemini. אפשר לסגור את העמוד בזמן העיבוד.</p>
+    <p class="xsmall muted" id="upload-hint">אפשר להעלות גם הקלטת זום של כמה שעות, עד {{ (config.MAX_RECORDING_BYTES / 1024 ** 3)|round|int }} GB.
+      {% if config.TRANSCRIBER == 'gemini' %}התמלול והסיכום נעשים עם Gemini של Google.{% else %}התמלול רץ על השרת, והסיכום נכתב עם Gemini.{% endif %}
+      צריך להשאיר את העמוד פתוח רק עד סוף ההעלאה.</p>
+    <div class="upload-progress" id="upload-progress" hidden>
+      <progress max="100" value="0" aria-label="התקדמות ההעלאה"></progress>
+      <p class="xsmall muted" aria-live="polite"></p>
+    </div>
     <div class="dialog-actions">
-      <button class="btn btn-quiet" type="button" data-close-dialog>ביטול</button>
+      <button class="btn btn-quiet" type="button" id="upload-cancel">ביטול</button>
       <button class="btn" id="upload-btn">העלה</button>
     </div>
   </form>

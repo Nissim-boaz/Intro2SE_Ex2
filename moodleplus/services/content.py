@@ -57,6 +57,15 @@ class FileStore:
         stream.save(str(target))
         return rel.as_posix()
 
+    def adopt(self, folder: str, filename: str, source: Path) -> str:
+        """Move a file that is already on the disk into the store, and return its relative path."""
+        safe = secure_filename(filename) or "file"
+        rel = Path(folder) / f"{uuid.uuid4().hex[:12]}_{safe}"
+        target = self.root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.replace(target)
+        return rel.as_posix()
+
     def path(self, rel: str) -> Path:
         """The full path of a stored file."""
         return self.root / rel

@@ -20,7 +20,7 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 - The classroom computer has a speaker (built in or external) that can reach the back of the room.
 - The server runs on one machine (the lecturer's computer), reachable over HTTPS through Tailscale Funnel. There is one SQLite file and no replication.
 - A class is up to about 100 students, and a lesson has at most 5 attendance samples.
-- AI features need a Gemini API key and an internet connection. Everything else, including transcription, works on the local machine.
+- AI features need a Gemini API key and an internet connection. Everything else works on the local machine. Without Gemini, recordings are transcribed locally with faster-whisper, more slowly.
 
 ## 3. Functional requirements
 
@@ -47,7 +47,7 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 - FR-16 The lecturer creates a poll in the chat, anonymous by default or open. Everyone in the course except its creator can vote once and change the vote. Results update every 2.5 seconds.
 
 **Recordings**
-- FR-17 The lecturer uploads audio or video. In the background, the server transcribes it and the AI writes a summary, key points and chapters with times.
+- FR-17 The lecturer uploads audio or video, up to 8 GB, and sees the progress. An upload that was cut off continues from the same place. In the background, the server transcribes it and the AI writes a summary, key points and chapters with times.
 - FR-18 A new recording is a draft. The lecturer can edit it and then publishes it. Students get a player with chapters, the summary and the transcript.
 - FR-19 The lecturer who uploaded a recording can ask for private feedback on the lesson. Nobody else sees it.
 
@@ -62,7 +62,7 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 - NFR-1 Usability: simple and phone first; checking in is one tap, and a student's name appears on the projected screen within about 10 seconds of the tap (up to 10 seconds of listening, then one request).
 - NFR-2 Security: codes are never stored; all permission checks are on the server; the session cookie is `Secure` over HTTPS.
 - NFR-3 Privacy: the phone sends only the decoded number, never audio; anonymous senders are removed before the data reaches the browser; the repository holds no real student data.
-- NFR-4 Reliability: if a summary fails, the transcript is kept and a retry runs only the summary; the lecturer can always mark attendance by hand.
+- NFR-4 Reliability: a long recording is transcribed in parts, and after a failure or a restart only the missing parts are transcribed; if a summary fails, the transcript is kept and a retry runs only the summary; the lecturer can always mark attendance by hand.
 - NFR-5 Maintainability: routes only call services; all rules live in the services layer, which is tested with fakes.
 - NFR-6 Setup: `pip install -r requirements.txt`, settings in `.env`, `python run.py`.
 - NFR-7 Freshness: pages refresh by polling, so no sockets are needed. The projected sample screen asks the server every second, and the chat and poll results every 2.5 seconds.
@@ -85,7 +85,7 @@ How each feature in the brief maps to the requirements, the use cases and the te
 | 1. Attendance and a spreadsheet (main) | FR-4 to FR-12 | UC-1, UC-2, UC-7, UC-8 | `test_tokens.py`, `test_attendance.py`, `test_attendance_appeals.py`, and the sound check in a room |
 | 2. Comments and suggestions | FR-13 to FR-15, FR-3 | UC-3 | `test_chat.py`, `test_chat_personal.py`, `test_requests.py` |
 | 3. On-the-spot polls | FR-16 | UC-4, UC-9 | `test_polls.py` |
-| 4. Summary of a lesson recording | FR-17 to FR-19 | UC-6, UC-10 | `test_recordings.py`, and a real recording through Whisper and Gemini |
+| 4. Summary of a lesson recording | FR-17 to FR-19 | UC-6, UC-10 | `test_recordings.py`, `test_long_recordings.py`, and real recordings through Whisper and Gemini |
 | 5. AI review of homework with a class comparison | FR-20 to FR-23 | UC-5, UC-11 | `test_ai_grading.py`, `test_assignments.py`, and a real submission through Gemini |
 | Sign-in and access (supporting) | FR-1, FR-2 | UC-12 | `test_google_signin.py`, `test_signups.py`, `test_permissions.py` |
 | Gradebook (beyond the brief) | FR-24 | UC-5 | `test_gradebook.py` |

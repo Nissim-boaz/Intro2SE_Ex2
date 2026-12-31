@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from ..errors import NotFound, ValidationError
 from .content import FileStore
 from .llm import LessonSummarizer, LLMError
-from .transcription import Segment, Transcriber, transcription_hint
+from .long_transcription import AudioSplitter, Chunk, ChunkedTranscription
+from .transcription import Segment, Transcriber, build_transcriber, transcription_hint
 
 log = logging.getLogger(__name__)
 
@@ -114,12 +115,23 @@ class RecordingService:
 
     def create(self, course_id: int, title: str, filename: str, mime: str, upload,
                uploaded_by: int | None = None) -> Recording:
-        """Save the uploaded file and create the recording as a draft. Guesses the mime type if the browser didn't send one."""
+        """Save the uploaded file and create the recording as a draft."""
+        self.check_filename(filename)
+        rel = self.files.save_stream(f"recordings/{course_id}", filename, upload)
+        return self.add_stored(course_id, title, filename, mime, rel, uploaded_by)
+
+    @staticmethod
+    def check_filename(filename: str) -> None:
+        """Refuse anything that isn't audio or video, by the file's extension."""
         if not filename:
             raise ValidationError("בחר קובץ וידאו או אודיו")
         if not filename.lower().endswith(MEDIA_EXTENSIONS):
             raise ValidationError("אפשר להעלות קובץ וידאו או אודיו (למשל mp4 או mp3)")
-        rel = self.files.save_stream(f"recordings/{course_id}", filename, upload)
+
+    def add_stored(self, course_id: int, title: str, filename: str, mime: str, rel: str,
+                   uploaded_by: int | None = None) -> Recording:
+        """Create a draft recording for a file that is already in the store.
+        Guesses the mime type if the browser didn't send one."""
         if not mime.startswith(("video/", "audio/")):
             mime = "video/mp4" if filename.lower().endswith((".mp4", ".mov", ".m4v", ".webm", ".mkv")) else "audio/mpeg"
         cur = self.db.execute(  # published=0: starts as a draft only the lecturer sees
@@ -153,8 +165,10 @@ class RecordingService:
         return Recording.from_row(row)
 
     def list(self, course_id: int, include_drafts: bool = True) -> list[Recording]:
-        """The course's recordings, newest first. Students get include_drafts=False and see only published ones."""
-        sql = "SELECT * FROM recordings WHERE course_id = ?"
+        """The course's recordings, newest first, without their transcripts (for four hours that is a lot of text
+        to read for a card). Students get include_drafts=False and see only published ones."""
+        columns = [r["name"] for r in self.db.execute("PRAGMA table_info(recordings)") if r["name"] != "transcript_json"]
+        sql = f"SELECT {', '.join(columns)}, '[]' AS transcript_json FROM recordings WHERE course_id = ?"
         if not include_drafts:
             sql += " AND published = 1"
         rows = self.db.execute(sql + " ORDER BY id DESC", (course_id,))
@@ -299,21 +313,32 @@ class RecordingService:
             raise ValidationError("אפשר לנסות שוב רק הקלטה שנכשלה")
         self._set(recording_id, status="uploaded", error="")
 
+    def progress(self, recording_id: int) -> int | None:
+        """How much of the transcription is done, in percent. None when it isn't being transcribed in parts right now."""
+        row = self.db.execute(
+            "SELECT status, parts_total, (SELECT COUNT(*) FROM recording_parts WHERE recording_id = r.id) AS done "
+            "FROM recordings r WHERE id = ?", (recording_id,)).fetchone()
+        if row is None or row["status"] != "transcribing" or not row["parts_total"]:
+            return None
+        return min(100, 100 * row["done"] // row["parts_total"])
+
     def _set(self, recording_id: int, **fields) -> None:
         """Update some columns of a recording and commit."""
         cols = ", ".join(f"{k} = ?" for k in fields)
         self.db.execute(f"UPDATE recordings SET {cols} WHERE id = ?", (*fields.values(), recording_id))
         self.db.commit()
 
-    def process(self, recording_id: int, transcriber: Transcriber, summarizer: LessonSummarizer) -> Recording:
+    def process(self, recording_id: int, transcriber: Transcriber, summarizer: LessonSummarizer,
+                splitter: AudioSplitter | None = None) -> Recording:
         """Transcribe (if there is no transcript yet), then summarize. Any error marks the recording as failed.
         The transcript is saved even if the summary fails, so a retry summarizes without transcribing again.
+        With a splitter the recording is transcribed in parts, and a retry continues from the parts that are done.
         """
         rec = self.get(recording_id)
         segments = [Segment(**s) for s in rec.transcript]
         try:
             if not segments:
-                segments = self._transcribe(rec, transcriber)
+                segments = self._transcribe(rec, transcriber, splitter)
             self._set(recording_id, status="summarizing")
             result = summarizer.summarize(segments)
             self._set(
@@ -332,19 +357,45 @@ class RecordingService:
             self._set(recording_id, status="failed", error=f"שגיאה לא צפויה: {err}"[:500])
         return self.get(recording_id)
 
-    def _transcribe(self, rec: Recording, transcriber: Transcriber) -> list[Segment]:
+    def _transcribe(self, rec: Recording, transcriber: Transcriber, splitter: AudioSplitter | None) -> list[Segment]:
         """Transcribe the file with the course name as a hint, and save the transcript."""
         self._set(rec.id, status="transcribing")
         course = self.db.execute("SELECT name FROM courses WHERE id = ?", (rec.course_id,)).fetchone()
         hint = transcription_hint(course["name"] if course else "")
-        segments = transcriber.transcribe(str(self.files.path(rec.file_path)), hint=hint)
-        self._set(rec.id, transcript_json=json.dumps(
-            [{"start": s.start, "end": s.end, "text": s.text} for s in segments], ensure_ascii=False))
+        media = str(self.files.path(rec.file_path))
+        if splitter is None:
+            segments = transcriber.transcribe(media, hint=hint)
+        else:
+            segments = ChunkedTranscription(transcriber, splitter).run(
+                media, hint, self._saved_parts(rec.id),
+                on_plan=lambda total: self._set(rec.id, parts_total=total),
+                on_part=lambda chunk, part: self._save_part(rec.id, chunk, part),
+            )
+        self._set(rec.id, transcript_json=self._dump(segments))
+        self.db.execute("DELETE FROM recording_parts WHERE recording_id = ?", (rec.id,))
+        self.db.commit()
         return segments
+
+    @staticmethod
+    def _dump(segments: list[Segment]) -> str:
+        return json.dumps([{"start": s.start, "end": s.end, "text": s.text} for s in segments], ensure_ascii=False)
+
+    def _saved_parts(self, recording_id: int) -> dict[int, tuple[float, list[Segment]]]:
+        """The parts already transcribed in an earlier try that didn't finish: {index: (start, segments)}."""
+        rows = self.db.execute("SELECT * FROM recording_parts WHERE recording_id = ?", (recording_id,))
+        return {r["idx"]: (r["start"], [Segment(**s) for s in json.loads(r["segments_json"])]) for r in rows}
+
+    def _save_part(self, recording_id: int, chunk: Chunk, segments: list[Segment]) -> None:
+        """Save one finished part. If the recording was deleted in the meantime, NotFound stops the transcription."""
+        self.get(recording_id)
+        self.db.execute(
+            "INSERT OR REPLACE INTO recording_parts (recording_id, idx, start, segments_json) VALUES (?, ?, ?, ?)",
+            (recording_id, chunk.index, chunk.start, self._dump(segments)))
+        self.db.commit()
 
 
 class BackgroundJobRunner:
-    """A single thread that handles the jobs in order. The Whisper model is loaded once and stays in memory.
+    """A single thread that handles the jobs in order. If Whisper is needed, its model is loaded once and stays in memory.
 
     Two kinds of jobs: ("process", id) for transcription and summary, and ("feedback", id, job) for the lecturer's feedback.
     """
@@ -397,7 +448,7 @@ class BackgroundJobRunner:
                 if kind == "feedback":
                     service.write_feedback(rid, LessonFeedbackWriter(provider), job)
                 else:
-                    service.process(rid, self.transcriber, LessonSummarizer(provider))
+                    service.process(rid, self.transcriber, LessonSummarizer(provider), AudioSplitter())
             except NotFound:
                 pass
             finally:
@@ -422,13 +473,12 @@ def start_runner(app) -> None:
     if debug and os.environ.get("WERKZEUG_RUN_MAIN") != "true":
         return
     from .llm import GeminiProvider
-    from .transcription import WhisperTranscriber
 
     cfg = app.config
     runner = BackgroundJobRunner(
         cfg["DATABASE"],
         FileStore(cfg["UPLOAD_DIR"]),
-        WhisperTranscriber(cfg["WHISPER_MODEL"]),
+        build_transcriber(cfg),
         lambda: GeminiProvider(cfg["GEMINI_API_KEY"], cfg["GEMINI_MODEL"], cfg["GEMINI_FALLBACK_MODELS"]),
     )
     runner.start()

@@ -162,7 +162,31 @@ CREATE TABLE IF NOT EXISTS recordings (
     feedback_at     REAL NOT NULL DEFAULT 0,     -- מתי נכתב המשוב
     transcript_edited_at REAL NOT NULL DEFAULT 0, -- משוב חדש מותר רק אם התמלול נערך אחרי המשוב
     uploaded_by     INTEGER REFERENCES users(id) ON DELETE SET NULL, -- המשוב האישי שייך לו
+    parts_total     INTEGER NOT NULL DEFAULT 0,  -- לכמה חלקים ההקלטה חולקה לתמלול
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- חלקים שכבר תומללו מהקלטה שעוד בתמלול. אחרי הפעלה מחדש ממשיכים מהם. נמחקים כשהתמלול שלם
+CREATE TABLE IF NOT EXISTS recording_parts (
+    recording_id  INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    idx           INTEGER NOT NULL,
+    start         REAL NOT NULL,
+    segments_json TEXT NOT NULL,
+    PRIMARY KEY (recording_id, idx)
+);
+
+-- העלאות של הקלטות שעוד לא הסתיימו. כמה כבר הגיע נקבע לפי גודל הקובץ בדיסק
+CREATE TABLE IF NOT EXISTS recording_uploads (
+    token        TEXT PRIMARY KEY,
+    course_id    INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title        TEXT NOT NULL DEFAULT '',
+    filename     TEXT NOT NULL,
+    mime         TEXT NOT NULL DEFAULT '',
+    size         INTEGER NOT NULL,
+    fingerprint  TEXT NOT NULL,                 -- מזהה את הקובץ, כדי להמשיך העלאה שנקטעה
+    recording_id INTEGER REFERENCES recordings(id) ON DELETE CASCADE, -- מתמלא בסיום
+    updated_at   REAL NOT NULL
 );
 
 -- מטלות. due_at היא חותמת זמן (שניות), כדי שהשוואה לזמן ההגשה תהיה פשוטה

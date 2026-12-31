@@ -88,7 +88,7 @@ The happy case is the main flow above: the student is in the room, the phone hea
 - **Main flow:** the student opens the recording and gets a player with chapters, the summary, the key points and the transcript. Tapping a chapter jumps to its time.
 
 ## UC-10 Recording
-- The lecturer uploads a file. Its status moves through uploaded, transcribing, summarizing and ready (or failed, with a retry).
+- The lecturer uploads a file and sees how much was sent. If the connection drops, the upload continues by itself; if the page was closed, choosing the same file again continues it. Its status moves through uploaded, transcribing, summarizing and ready (or failed, with a retry).
 - The lecturer edits the draft and publishes it. Students watch it with chapters, the summary and the transcript.
 
 ## UC-11 Grade homework with AI

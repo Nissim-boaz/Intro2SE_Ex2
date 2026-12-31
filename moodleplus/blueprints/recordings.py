@@ -7,6 +7,7 @@ from ..security import current_user, login_required
 from ..services.content import FileStore
 from ..services.courses import CourseService, EnrollmentService
 from ..services.llm import FEEDBACK_CATEGORIES
+from ..services.recording_uploads import PIECE_BYTES, RecordingUploads
 from ..services.recordings import RecordingService
 
 bp = Blueprint("recordings", __name__)
@@ -43,6 +44,59 @@ def upload(course_id: int):
     return redirect(url_for("recordings.show", recording_id=rec.id))
 
 
+# ---------- upload in pieces (what the page uses; the form above is for a browser without JavaScript) ----------
+def _uploads() -> RecordingUploads:
+    return RecordingUploads(get_db(), FileStore(current_app.config["UPLOAD_DIR"]), current_app.config["MAX_RECORDING_BYTES"])
+
+
+@bp.post("/api/courses/<int:course_id>/recording-uploads")
+@login_required
+def start_upload(course_id: int):
+    """Open an upload, or find the one this user started for the same file, and say from which byte to send."""
+    EnrollmentService(get_db()).require_manager(course_id, current_user())
+    data = request.get_json(silent=True) or {}
+    up = _uploads().start(course_id, current_user().id, str(data.get("title", "")), str(data.get("filename", "")),
+                          str(data.get("mime", "")), data.get("size"), str(data.get("modified", "")))
+    return jsonify(ok=True, token=up.token, received=up.received, piece=PIECE_BYTES)
+
+
+@bp.get("/api/recording-uploads/<token>")
+@login_required
+def upload_state(token: str):
+    """How much of the file has arrived. The page asks this after a dropped connection."""
+    return jsonify(ok=True, received=_uploads().get(token, current_user().id).received)
+
+
+@bp.put("/api/recording-uploads/<token>")
+@login_required
+def upload_piece(token: str):
+    """One piece of the file, as the raw request body. `at` is its place in the file."""
+    received = _uploads().write(token, current_user().id, request.args.get("at", type=int),
+                                request.content_length, request.stream)
+    return jsonify(ok=True, received=received)
+
+
+@bp.post("/api/recording-uploads/<token>/finish")
+@login_required
+def finish_upload(token: str):
+    """All the pieces arrived: create the recording and queue it for processing."""
+    uploads = _uploads()
+    up = uploads.get(token, current_user().id)
+    EnrollmentService(get_db()).require_manager(up.course_id, current_user())
+    rec, is_new = uploads.finish(token, current_user().id, _service())
+    if is_new:
+        _enqueue(rec.id)
+        flash("ההקלטה הועלתה כטיוטה. אחרי התמלול והסיכום תוכל לעבור עליה ולפרסם לסטודנטים", "success")
+    return jsonify(ok=True, url=url_for("recordings.show", recording_id=rec.id))
+
+
+@bp.delete("/api/recording-uploads/<token>")
+@login_required
+def cancel_upload(token: str):
+    _uploads().cancel(token, current_user().id)
+    return jsonify(ok=True)
+
+
 def _visible(recording_id: int):
     """The recording, if the viewer may see it: a course member, and a draft only for the lecturer and the admin.
     Returns (service, recording, can_manage)."""
@@ -71,10 +125,11 @@ def _owns_feedback(rec) -> bool:
 @login_required
 def show(recording_id: int):
     """The recording page: player, chapters, summary and transcript. The course page only has a card that leads here."""
-    _, rec, can_manage = _visible(recording_id)
+    service, rec, can_manage = _visible(recording_id)
     return render_template(
         "recordings/show.html",
         rec=rec,
+        progress=service.progress(recording_id),
         course=CourseService(get_db()).get(rec.course_id),
         can_manage=can_manage,
         owns_feedback=_owns_feedback(rec),
@@ -163,8 +218,8 @@ def media(recording_id: int):
 @login_required
 def status(recording_id: int):
     """The page polls here while the recording is being transcribed and summarized."""
-    _, rec, _ = _visible(recording_id)
-    return jsonify(ok=True, status=rec.status, label=rec.status_label)
+    service, rec, _ = _visible(recording_id)
+    return jsonify(ok=True, status=rec.status, label=rec.status_label, progress=service.progress(recording_id))
 
 
 @bp.post("/recordings/<int:recording_id>/retry")

@@ -47,6 +47,7 @@ ADDED_COLUMNS = {
     ("recordings", "feedback_job"): "INTEGER NOT NULL DEFAULT 0",
     ("recordings", "feedback_at"): "REAL NOT NULL DEFAULT 0",
     ("recordings", "transcript_edited_at"): "REAL NOT NULL DEFAULT 0",
+    ("recordings", "parts_total"): "INTEGER NOT NULL DEFAULT 0",
     ("request_messages", "as_team"): "INTEGER NOT NULL DEFAULT 0",
     # Assignments from before the publish step keep their grades visible, as they were
     ("assignments", "grades_published"): "INTEGER NOT NULL DEFAULT 1",

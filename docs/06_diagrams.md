@@ -125,7 +125,8 @@ classDiagram
 classDiagram
   class RecordingService {
     +create(course_id, title, filename, mime, upload, uploaded_by) Recording
-    +process(recording_id, transcriber, summarizer) Recording
+    +process(recording_id, transcriber, summarizer, splitter) Recording
+    +progress(recording_id) int
     +retry(recording_id)
     +set_published(recording_id, published)
     +update_details(recording_id, title, summary, key_points, chapters) Recording
@@ -142,9 +143,25 @@ classDiagram
     <<abstract>>
     +transcribe(media_path, hint) list
   }
+  class GeminiTranscriber
   class WhisperTranscriber
+  class FallbackTranscriber
   class AudioExtractor {
     +extract(media_path, out_dir) str
+    +compress(media_path, out_dir) str
+  }
+  class AudioSplitter {
+    +plan(wav_path) list
+    +cut(wav_path, chunk, out_dir) str
+  }
+  class ChunkedTranscription {
+    +run(media_path, hint, saved, on_plan, on_part) list
+  }
+  class RecordingUploads {
+    +start(course_id, user_id, title, filename, mime, size, modified) Upload
+    +write(token, user_id, at, length, stream) int
+    +finish(token, user_id, recordings) Recording
+    +cancel(token, user_id)
   }
   class LLMProvider {
     <<abstract>>
@@ -157,7 +174,14 @@ classDiagram
   class LessonFeedbackWriter {
     +write(segments) LessonFeedback
   }
+  Transcriber <|-- GeminiTranscriber
   Transcriber <|-- WhisperTranscriber
+  Transcriber <|-- FallbackTranscriber
+  FallbackTranscriber --> Transcriber : main and backup
+  RecordingUploads ..> RecordingService : a finished upload
+  RecordingService ..> ChunkedTranscription : creates
+  ChunkedTranscription --> Transcriber
+  ChunkedTranscription --> AudioSplitter
   LLMProvider <|-- GeminiProvider
   WhisperTranscriber --> AudioExtractor : ffmpeg
   BackgroundJobRunner --> RecordingService
@@ -356,13 +380,17 @@ sequenceDiagram
   actor L as Lecturer
   participant S as RecordingService
   participant R as BackgroundJobRunner
-  participant T as WhisperTranscriber
+  participant T as Transcriber (Gemini, or Whisper)
   participant G as LessonSummarizer (Gemini)
-  L->>S: create(file), a draft with status uploaded
+  L->>S: the file in pieces, then a draft with status uploaded
   S->>R: enqueue(recording_id)
   R->>S: process(recording_id, transcriber, summarizer)
-  S->>T: transcribe (ffmpeg extracts the audio, faster-whisper runs locally)
-  T-->>S: segments with times
+  S->>S: ffmpeg extracts the audio, cut at quiet moments
+  loop each part of about 5 minutes, up to 4 at once
+    S->>T: transcribe(part)
+    T-->>S: segments with times
+    S->>S: save the part
+  end
   S->>G: summarize(segments)
   alt success
     G-->>S: summary, key points, chapters

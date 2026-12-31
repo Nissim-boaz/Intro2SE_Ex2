@@ -1,7 +1,8 @@
 // Recordings: cards on the course page and the recording page.
 // - chapter / transcript click seeks the player (like YouTube)
 // - cards show the video length once the file's metadata loads
-// - while a recording is processing, its status is polled and the page reloads when it changes
+// - while a recording is processing, its status is polled: the progress bar moves, and the page reloads when the status changes
+// - a recording is uploaded in pieces, and continues from the same place after a dropped connection
 (function () {
   document.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-seek]");
@@ -86,11 +87,136 @@
 
   const upload = document.getElementById("upload-form");
   if (upload) {
-    upload.addEventListener("submit", () => {
-      const btn = document.getElementById("upload-btn");
-      btn.disabled = true;
-      btn.textContent = "מעלה…";
+    const dialog = upload.closest("dialog");
+    const btn = document.getElementById("upload-btn");
+    const box = document.getElementById("upload-progress");
+    const bar = box.querySelector("progress"), text = box.querySelector("p");
+    let current = null; // the upload that is running now: { token, stopped, xhr, wake }
+
+    const setBusy = (busy) => {
+      btn.disabled = busy;
+      btn.textContent = busy ? "מעלה…" : "העלה";
+      upload.elements.title.disabled = upload.elements.file.disabled = busy;
+      document.getElementById("upload-hint").hidden = busy;
+      box.hidden = !busy;
+    };
+    const stop = () => { // the server keeps what arrived only if the page was closed, not if the lecturer cancelled
+      if (!current) return;
+      current.stopped = true;
+      if (current.xhr) current.xhr.abort();
+      if (current.wake) current.wake();
+      if (current.token) Model.api("/api/recording-uploads/" + current.token, { method: "DELETE" }).catch(() => {});
+      current = null;
+      setBusy(false);
+    };
+    document.getElementById("upload-cancel").addEventListener("click", () => {
+      if (current && !confirm("לבטל את ההעלאה?")) return;
+      stop();
+      dialog.close();
     });
+    dialog.addEventListener("cancel", (e) => { if (current) e.preventDefault(); }); // Esc doesn't lose an upload
+    window.addEventListener("beforeunload", (e) => { if (current) { e.preventDefault(); e.returnValue = ""; } });
+
+    upload.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const file = upload.elements.file.files[0];
+      if (!file || current) return;
+      const run = (current = { token: "", stopped: false, xhr: null, wake: null });
+      bar.value = 0;
+      text.textContent = "מתחיל…";
+      setBusy(true);
+      try {
+        const url = await sendRecording(file, upload.elements.title.value, upload.dataset.uploadsUrl, run, (message, percent) => {
+          text.textContent = message;
+          if (percent !== undefined) bar.value = percent;
+        });
+        if (run.stopped) return;
+        current = null; // before leaving the page, so beforeunload doesn't ask
+        location.href = url;
+      } catch (err) {
+        if (run.stopped) return;
+        current = null;
+        setBusy(false);
+        Model.toast(err.message, "error");
+      }
+    });
+  }
+
+  // Send a file piece by piece. A failed piece is tried again for as long as it takes, after asking the server how much
+  // arrived. Only an answer that says the upload can't continue (not signed in, not allowed, no space) ends it.
+  async function sendRecording(file, title, startUrl, run, show) {
+    const up = await persist(() => Model.api(startUrl, { json: {
+      title, filename: file.name, mime: file.type, size: file.size, modified: String(file.lastModified),
+    } }));
+    if (run.stopped) return "";
+    run.token = up.token;
+    const url = "/api/recording-uploads/" + up.token;
+    const startedAt = Date.now(), startedFrom = up.received;
+    let received = up.received;
+    const report = (bytes) => {
+      const speed = (bytes - startedFrom) / Math.max(1, (Date.now() - startedAt) / 1000);
+      const left = speed > 0 && Date.now() - startedAt > 5000 ? ", " + leftText((file.size - bytes) / speed) : "";
+      show(`הועלו ${Math.floor(100 * bytes / file.size)}% (${size(bytes)} מתוך ${size(file.size)})${left}`, 100 * bytes / file.size);
+    };
+    report(received);
+    let dropped = false;
+    while (received < file.size && !run.stopped) {
+      await persist(async () => {
+        if (dropped) received = (await Model.api(url)).received;
+        dropped = true; // stays true if the next lines throw
+        if (received < file.size) {
+          const at = received;
+          received = await sendPiece(`${url}?at=${at}`, file.slice(at, at + up.piece), run, (sent) => report(at + sent));
+        }
+        dropped = false;
+      });
+      if (!run.stopped) report(received);
+    }
+    if (run.stopped) return "";
+    show("ההעלאה הסתיימה, רגע…", 100);
+    return (await persist(() => Model.api(url + "/finish", { method: "POST" }), false)).url;
+
+    // Do `action` until it works, waiting longer after each failure (up to 15 seconds).
+    // 409: the pieces don't match what the server has. Asking it again helps while sending, but not when finishing.
+    async function persist(action, retryConflict = true) {
+      for (let tries = 0; ; tries++) {
+        try {
+          return await action();
+        } catch (err) {
+          const temporary = !err.status || err.status >= 500 || [408, 429].includes(err.status) || (err.status === 409 && retryConflict);
+          if (run.stopped || !temporary) throw err;
+          show("החיבור נקטע. ההעלאה תמשיך לבד מאותו מקום…");
+          await new Promise((resolve) => { run.wake = resolve; setTimeout(resolve, Math.min(15000, 1000 * 2 ** tries)); });
+          if (run.stopped) throw err;
+        }
+      }
+    }
+  }
+
+  // One piece. XMLHttpRequest and not fetch, because only it reports how much was sent.
+  function sendPiece(url, blob, run, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = (run.xhr = new XMLHttpRequest());
+      const fail = (status, message) => reject(Object.assign(new Error(message || "ההעלאה נכשלה"), { status }));
+      xhr.open("PUT", url);
+      xhr.timeout = 10 * 60 * 1000;
+      xhr.upload.onprogress = (e) => onProgress(e.loaded);
+      xhr.onload = () => {
+        let data = {};
+        try { data = JSON.parse(xhr.responseText); } catch (_) {}
+        if (xhr.status === 200 && data.ok) resolve(data.received);
+        else fail(xhr.status, data.error);
+      };
+      xhr.onerror = xhr.ontimeout = xhr.onabort = () => fail(0);
+      xhr.send(blob);
+    });
+  }
+  function size(bytes) {
+    return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+  }
+  function leftText(seconds) {
+    const minutes = Math.round(seconds / 60);
+    return minutes < 1 ? "נשארה פחות מדקה" : minutes === 1 ? "נשארה בערך דקה" : `נשארו בערך ${minutes} דקות`;
   }
 
   // private feedback is written in the background: reload once it is ready
@@ -115,6 +241,12 @@
         if (d.status !== el.dataset.status) {
           location.reload();
           return;
+        }
+        const bar = el.querySelector("[data-progress-bar]");
+        if (bar && d.progress != null) {
+          bar.hidden = false;
+          bar.value = d.progress;
+          el.querySelector("[data-progress-text]").textContent = `, ${d.progress}% הושלמו`;
         }
       } catch (_) {}
     }
