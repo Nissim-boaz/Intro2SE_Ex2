@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .transcription import AudioExtractor, Segment, Transcriber
+from .transcription import AudioExtractor, LessonHint, Segment, Transcriber
 
 
 @dataclass(frozen=True)
@@ -79,7 +79,7 @@ class ChunkedTranscription:
         self.transcriber = transcriber
         self.splitter = splitter
 
-    def run(self, media_path: str, hint: str, saved: dict[int, tuple[float, list[Segment]]],
+    def run(self, media_path: str, hint: LessonHint, saved: dict[int, tuple[float, list[Segment]]],
             on_plan: Callable[[int], None], on_part: Callable[[Chunk, list[Segment]], None]) -> list[Segment]:
         """Transcribe the parts that aren't in `saved` ({index: (start, segments)}) and return the whole transcript.
 
@@ -104,7 +104,7 @@ class ChunkedTranscription:
                 pool.shutdown(wait=True, cancel_futures=True)
         return [segment for c in chunks for segment in done[c.index]]
 
-    def _part(self, wav: str, chunk: Chunk, tmp: str, hint: str) -> list[Segment]:
+    def _part(self, wav: str, chunk: Chunk, tmp: str, hint: LessonHint) -> list[Segment]:
         """Transcribe one part, and move its times to their place in the whole recording."""
         path = self.splitter.cut(wav, chunk, tmp)
         try:

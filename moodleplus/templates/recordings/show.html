@@ -57,10 +57,16 @@
             <span class="fold-chevron" aria-hidden="true"></span>
           </summary>
           <div class="fold-body">
-            {% if rec.summary %}<p class="recording-summary">{{ rec.summary }}</p>{% endif %}
+            {% if can_manage and rec.summary_weak %}
+            <form method="post" action="{{ url_for('recordings.rewrite_summary', recording_id=rec.id) }}" class="notice notice-warn" style="margin-bottom:14px" data-once>
+              <p style="margin:0 0 10px">המודלים הטובים של Gemini לא היו זמינים, ולכן הסיכום נכתב במודל גיבוי שטועה יותר. כדאי לקרוא אותו בעיון, או לבקש סיכום חדש.</p>
+              <button class="btn btn-sm btn-quiet">כתוב סיכום חדש</button>
+            </form>
+            {% endif %}
+            {% if rec.summary %}<p class="recording-summary">{{ rec.summary|formulas }}</p>{% endif %}
             {% if rec.key_points %}
             <h3 style="margin:18px 0 8px">נקודות מפתח</h3>
-            <ul class="key-points">{% for p in rec.key_points %}<li>{{ p }}</li>{% endfor %}</ul>
+            <ul class="key-points">{% for p in rec.key_points %}<li>{{ p|formulas }}</li>{% endfor %}</ul>
             {% endif %}
           </div>
         </details>
@@ -71,7 +77,7 @@
           <details class="transcript">
             <summary>תמלול מלא</summary>
             <div class="transcript-lines">
-              {% for s in rec.transcript %}<p><button type="button" data-seek="{{ s.start|int }}" class="chapter-time" dir="ltr">{{ s.start|clock }}</button> {{ s.text }}</p>{% endfor %}
+              {% for s in rec.transcript %}<p><button type="button" data-seek="{{ s.start|int }}" class="chapter-time" dir="ltr">{{ s.start|clock }}</button> {{ s.text|formulas }}</p>{% endfor %}
             </div>
           </details>
         </section>
@@ -83,7 +89,7 @@
         </div>
         {% if owns_feedback and rec.transcript %}{% include "recordings/_feedback.html" %}{% endif %}
       {% elif rec.status == 'summarizing' %}
-        <p class="muted">התמלול מוכן, ועכשיו נכתבים הסיכום וראשי הפרקים.</p>
+        <p class="muted">התמלול מוכן, ועכשיו נכתבים הסיכום וראשי הפרקים. זה לוקח דקה או שתיים, וכשיש עומס אצל Google עד עשר דקות. העמוד יתעדכן לבד, ואפשר גם לסגור אותו.</p>
       {% else %}
         <div class="transcribe-progress">
           <progress max="100" value="{{ progress or 0 }}" data-progress-bar aria-label="התקדמות התמלול"{% if progress is none %} hidden{% endif %}></progress>
@@ -98,7 +104,7 @@
         <h2 style="margin-bottom:8px">ראשי פרקים</h2>
         <ol>
           {% for ch in rec.chapters %}
-          <li><button type="button" data-seek="{{ ch.start }}"><span class="chapter-time" dir="ltr">{{ ch.start|clock }}</span><span>{{ ch.title }}</span></button></li>
+          <li><button type="button" data-seek="{{ ch.start }}"><span class="chapter-time" dir="ltr">{{ ch.start|clock }}</span><span>{{ ch.title|formulas }}</span></button></li>
           {% endfor %}
         </ol>
       </nav>

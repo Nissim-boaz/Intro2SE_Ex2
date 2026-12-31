@@ -74,7 +74,7 @@ def test_process_pipeline(recs, people):
     # sorted, and without chapters outside the recording or broken ones
     assert done.chapters == [{"start": 0, "title": "UML"}, {"start": 300, "title": "Design Patterns"}]
     assert done.transcript[0]["text"].startswith("שלום")
-    assert "[300] עכשיו נעבור" in llm.prompts[0]
+    assert "[5:00] עכשיו נעבור" in llm.prompts[0]
 
 
 def test_summary_failure_keeps_transcript_and_retry_skips_transcription(recs, people):
@@ -505,7 +505,7 @@ def test_transcription_gets_course_hint(recs, people):
     rec = _upload(recs, people["course"].id)
     t = FakeTranscriber()
     recs.process(rec.id, t, LessonSummarizer(FakeLLM()))
-    assert "מבוא להנדסת תוכנה" in t.hint and "composition" in t.hint
+    assert t.hint.course == "מבוא להנדסת תוכנה" and "composition" in t.hint.terms
 
 
 def test_cancel_route_only_for_course_lecturer(app, client):

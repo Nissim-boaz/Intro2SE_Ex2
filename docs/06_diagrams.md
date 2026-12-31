@@ -125,9 +125,10 @@ classDiagram
 classDiagram
   class RecordingService {
     +create(course_id, title, filename, mime, upload, uploaded_by) Recording
-    +process(recording_id, transcriber, summarizer, splitter) Recording
+    +process(recording_id, transcriber, summarizer, splitter, terms_writer) Recording
     +progress(recording_id) int
     +retry(recording_id)
+    +rewrite_summary(recording_id)
     +set_published(recording_id, published)
     +update_details(recording_id, title, summary, key_points, chapters) Recording
     +update_transcript(recording_id, texts) Recording
@@ -169,10 +170,13 @@ classDiagram
   }
   class GeminiProvider
   class LessonSummarizer {
-    +summarize(segments) LessonSummary
+    +summarize(segments, course) LessonSummary
   }
   class LessonFeedbackWriter {
-    +write(segments) LessonFeedback
+    +write(segments, course) LessonFeedback
+  }
+  class CourseTermsWriter {
+    +write(name, description) list
   }
   Transcriber <|-- GeminiTranscriber
   Transcriber <|-- WhisperTranscriber
@@ -188,10 +192,13 @@ classDiagram
   BackgroundJobRunner --> Transcriber
   BackgroundJobRunner ..> LessonSummarizer : creates
   BackgroundJobRunner ..> LessonFeedbackWriter : creates
+  BackgroundJobRunner ..> CourseTermsWriter : creates
   RecordingService ..> Transcriber
   RecordingService ..> LessonSummarizer
+  RecordingService ..> CourseTermsWriter
   LessonSummarizer --> LLMProvider
   LessonFeedbackWriter --> LLMProvider
+  CourseTermsWriter --> LLMProvider
 ```
 
 ### Assignments, grades and AI grading
@@ -381,13 +388,15 @@ sequenceDiagram
   participant S as RecordingService
   participant R as BackgroundJobRunner
   participant T as Transcriber (Gemini, or Whisper)
-  participant G as LessonSummarizer (Gemini)
+  participant G as CourseTermsWriter, LessonSummarizer (Gemini)
   L->>S: the file in pieces, then a draft with status uploaded
   S->>R: enqueue(recording_id)
   R->>S: process(recording_id, transcriber, summarizer)
+  S->>G: the terms of the course
+  G-->>S: up to 80 terms, or none if it is busy
   S->>S: ffmpeg extracts the audio, cut at quiet moments
   loop each part of about 5 minutes, up to 4 at once
-    S->>T: transcribe(part)
+    S->>T: transcribe(part, terms)
     T-->>S: segments with times
     S->>S: save the part
   end

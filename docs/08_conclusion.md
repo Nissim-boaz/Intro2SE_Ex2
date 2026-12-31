@@ -5,7 +5,7 @@ Moodle+ is a course website in Hebrew, designed for phones first. The main featu
 
 ## Results
 - All five features in the brief work in the app, plus admin screens, sign-up requests, a gradebook with weights, and appeals.
-- 267 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
+- 310 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
 - Real runs worked: attendance by sound in an auditorium, both with the computer's own speaker and with an external speaker; Google sign-in, a permanent HTTPS address through Tailscale Funnel, a lesson recording through ffmpeg, Whisper and Gemini, and an AI review of a real submission.
 
 ## What worked well
@@ -16,7 +16,7 @@ Moodle+ is a course website in Hebrew, designed for phones first. The main featu
 ## Limits and lessons
 - Decoding depends on the speakers, the distance and the noise, so we added the `/debug/audio` page and the manual fallback.
 - AI output can be wrong, so it stays a suggestion until the lecturer approves it.
-- The Gemini free tier can be overloaded (we saw 503 errors), so the client retries and then falls back to a second model.
+- The Gemini free tier can be overloaded (we saw 503 errors), so the client moves between several models. The small model that always answers makes mistakes, so a summary waits for a better one, and a summary it did write is marked.
 - On the free tier Google may use the content, so recordings with sensitive information shouldn't be uploaded.
 - We chose polling (every 2.5 seconds in the chat) over sockets, to keep it simple.
 

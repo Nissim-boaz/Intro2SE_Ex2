@@ -47,9 +47,9 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 - FR-16 The lecturer creates a poll in the chat, anonymous by default or open. Everyone in the course except its creator can vote once and change the vote. Results update every 2.5 seconds.
 
 **Recordings**
-- FR-17 The lecturer uploads audio or video, up to 8 GB, and sees the progress. An upload that was cut off continues from the same place. In the background, the server transcribes it and the AI writes a summary, key points and chapters with times.
+- FR-17 The lecturer uploads audio or video, up to 8 GB, and sees the progress. An upload that was cut off continues from the same place. In the background, the server transcribes it and the AI writes a summary, key points and chapters with times. If only the backup model could answer, the lecturer sees a note and can ask for a new summary.
 - FR-18 A new recording is a draft. The lecturer can edit it and then publishes it. Students get a player with chapters, the summary and the transcript.
-- FR-19 The lecturer who uploaded a recording can ask for private feedback on the lesson. Nobody else sees it.
+- FR-19 The lecturer who uploaded a recording can ask for private feedback on the lesson, with a quote and a time for each comment. Nobody else sees it.
 
 **Assignments and grades**
 - FR-20 The lecturer publishes an assignment with instructions, a due date and an optional file. A student submits one file and can replace it until grades are published. Late submissions are allowed and marked.
@@ -85,7 +85,7 @@ How each feature in the brief maps to the requirements, the use cases and the te
 | 1. Attendance and a spreadsheet (main) | FR-4 to FR-12 | UC-1, UC-2, UC-7, UC-8 | `test_tokens.py`, `test_attendance.py`, `test_attendance_appeals.py`, and the sound check in a room |
 | 2. Comments and suggestions | FR-13 to FR-15, FR-3 | UC-3 | `test_chat.py`, `test_chat_personal.py`, `test_requests.py` |
 | 3. On-the-spot polls | FR-16 | UC-4, UC-9 | `test_polls.py` |
-| 4. Summary of a lesson recording | FR-17 to FR-19 | UC-6, UC-10 | `test_recordings.py`, `test_long_recordings.py`, and real recordings through Whisper and Gemini |
+| 4. Summary of a lesson recording | FR-17 to FR-19 | UC-6, UC-10 | `test_recordings.py`, `test_long_recordings.py`, `test_lesson_texts.py`, and real recordings through Whisper and Gemini |
 | 5. AI review of homework with a class comparison | FR-20 to FR-23 | UC-5, UC-11 | `test_ai_grading.py`, `test_assignments.py`, and a real submission through Gemini |
 | Sign-in and access (supporting) | FR-1, FR-2 | UC-12 | `test_google_signin.py`, `test_signups.py`, `test_permissions.py` |
 | Gradebook (beyond the brief) | FR-24 | UC-5 | `test_gradebook.py` |

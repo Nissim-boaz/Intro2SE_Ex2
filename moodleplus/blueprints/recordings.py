@@ -232,6 +232,16 @@ def retry(recording_id: int):
     return redirect(url_for("recordings.show", recording_id=recording_id))
 
 
+@bp.post("/recordings/<int:recording_id>/summary")
+@login_required
+def rewrite_summary(recording_id: int):
+    """Ask for a new summary when the backup model wrote the current one."""
+    service, _ = _managed(recording_id)
+    service.rewrite_summary(recording_id)
+    _enqueue(recording_id)
+    return redirect(url_for("recordings.show", recording_id=recording_id))
+
+
 @bp.post("/recordings/<int:recording_id>/delete")
 @login_required
 def delete(recording_id: int):

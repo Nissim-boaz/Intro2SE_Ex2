@@ -38,14 +38,14 @@ flowchart TB
 | Assignments and grades | Assignments, submissions, grades, appeals, exams, weighted grades | `services/assignments.py`, `gradebook.py` |
 | AI grading | Review of each submission, class comparison, copy check, background runner | `services/ai_grading.py`, `documents.py` |
 | Requests | Requests from users to the admins | `services/requests.py` |
-| Front end | Templates, JavaScript and CSS; static files are cached and text is sent compressed | `templates/`, `static/`, `web_speed.py` |
+| Front end | Templates, JavaScript and CSS; static files are cached and text is sent compressed; formulas inside Hebrew text are shown from left to right | `templates/`, `static/`, `web_speed.py`, `text.py` |
 | Signal test page | `/debug/audio`: level bars and the decoded code, to check the signal in a room | `blueprints/debug.py` |
 
 ## How the components depend on each other
 - Routes depend on services, and services depend on the database connection and on each other, never on Flask. So every rule can be tested without a web server.
 - `AttendanceService` gets an `AudioTokenService` and a `TokenClock` in its constructor. `AttendanceReport` and `AttendanceAppealService` are built on top of `AttendanceService` instead of reading the tables again.
 - `ChatService` gets an optional `PollService` (`poll_reader`) to attach polls to messages, so the chat doesn't know how votes are counted.
-- `LessonSummarizer`, `LessonFeedbackWriter`, `SubmissionReviewer` and `ClassComparer` all get an `LLMProvider`. `BackgroundJobRunner` also gets a `Transcriber`.
+- `LessonSummarizer`, `LessonFeedbackWriter`, `CourseTermsWriter`, `SubmissionReviewer` and `ClassComparer` all get an `LLMProvider`. `BackgroundJobRunner` also gets a `Transcriber`.
 - Files go through `FileStore`, so no service builds a path on disk by itself.
 
 ## Design decisions
@@ -57,6 +57,7 @@ flowchart TB
 | The attendance code is computed (HMAC of the secret, the sample and the time window), not stored | Nothing to leak from the database, and nothing to clean up |
 | Errors are classes (`ServiceError` with `ValidationError`, `NotFound`, `Forbidden`), each with an HTTP status | Services raise a clear message, and one handler in the app turns it into a page or JSON |
 | Long jobs (transcription, summaries, AI grading) run in background runners with their own database connection | The upload returns at once, and the page polls for the status |
+| A summary waits a few minutes for a good AI model, and the feedback has its own thread | The small model always answers but makes real mistakes, and a new recording doesn't wait behind the feedback |
 | A long recording is cut at quiet moments into parts of about five minutes, and each finished part is saved | Memory doesn't grow with the length, several parts run at once, and a restart continues instead of starting over |
 | A large file is uploaded in pieces of 8 MB, and the size of the file on the disk says how much arrived | A dropped connection costs one piece at most, and there is no counter that could disagree with the file |
 | Anonymity is applied on the server (`SenderMask`) | The sender's name never reaches the browser of someone who isn't allowed to see it |

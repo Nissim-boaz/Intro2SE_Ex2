@@ -90,6 +90,7 @@ The happy case is the main flow above: the student is in the room, the phone hea
 ## UC-10 Recording
 - The lecturer uploads a file and sees how much was sent. If the connection drops, the upload continues by itself; if the page was closed, choosing the same file again continues it. Its status moves through uploaded, transcribing, summarizing and ready (or failed, with a retry).
 - The lecturer edits the draft and publishes it. Students watch it with chapters, the summary and the transcript.
+- **Other flows:** the good AI models are busy, so the server waits for them for a few minutes. If only the backup model answers, the lecturer sees a note and can ask for a new summary.
 
 ## UC-11 Grade homework with AI
 - The lecturer can add grading notes and a reference solution, then starts the AI check.

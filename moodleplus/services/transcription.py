@@ -22,19 +22,26 @@ class Segment:
     text: str
 
 
-# Terms said in English in software lessons. Whisper gets them as a hint, so it writes them correctly
+# Terms said in English in software lessons. The transcriber gets them, so it writes them correctly
 # and not as broken Hebrew transliteration
-DEFAULT_TERMS = (
+DEFAULT_TERMS = tuple(
     "UML, class diagram, sequence diagram, use case, object, class, interface, inheritance, "
     "composition, aggregation, association, polymorphism, encapsulation, abstraction, design patterns, "
-    "Singleton, Factory, Observer, Strategy, MVC, API, database, SQL, Python, Java, Flask, pytest, Git, GitHub"
+    "Singleton, Factory, Observer, Strategy, MVC, API, database, SQL, Python, Java, Flask, pytest, Git, GitHub".split(", ")
 )
 
 
-def transcription_hint(course_name: str = "", terms: str = DEFAULT_TERMS) -> str:
-    """An opening sentence that Whisper continues from, so it knows the lesson is in Hebrew with English terms."""
-    course = f"שיעור בקורס {course_name}. " if course_name else ""
-    return f"{course}השיעור בעברית, ומונחים מקצועיים נאמרים באנגלית: {terms}."
+@dataclass(frozen=True)
+class LessonHint:
+    """What the transcriber is told about the lesson, so it recognizes the words that are said in it."""
+
+    course: str = ""
+    terms: tuple[str, ...] = DEFAULT_TERMS
+
+    def sentence(self, max_terms: int = 33) -> str:
+        """An opening sentence that Whisper continues from. Short, because Whisper drops the beginning of a long one."""
+        course = f"שיעור בקורס {self.course}. " if self.course else ""
+        return f"{course}השיעור בעברית, עם מונחים מקצועיים: {', '.join(self.terms[:max_terms])}."
 
 
 class Transcriber(ABC):
@@ -43,8 +50,8 @@ class Transcriber(ABC):
     parallel = 1  # how many parts of a long recording may be transcribed at the same time
 
     @abstractmethod
-    def transcribe(self, media_path: str, hint: str | None = None) -> list[Segment]:
-        """hint: a short text with context and terms, which helps recognize English words correctly."""
+    def transcribe(self, media_path: str, hint: LessonHint | None = None) -> list[Segment]:
+        """hint: the course and its terms, which help recognize professional words correctly."""
 
 
 class AudioExtractor:
@@ -91,13 +98,13 @@ class WhisperTranscriber(Transcriber):
             self._model = WhisperModel(self.model_size, device="cpu", compute_type="int8")
         return self._model
 
-    def transcribe(self, media_path: str, hint: str | None = None) -> list[Segment]:
+    def transcribe(self, media_path: str, hint: LessonHint | None = None) -> list[Segment]:
         """Extract the audio, transcribe it, and drop empty segments. Times are rounded to 0.1 seconds."""
         with tempfile.TemporaryDirectory() as tmp:
             audio = self._read_wav(self.extractor.extract(media_path, tmp))
         segments, _info = self._load().transcribe(
             audio, language=self.language, vad_filter=True, beam_size=5,
-            initial_prompt=hint or transcription_hint(),
+            initial_prompt=(hint or LessonHint()).sentence(),
         )
         return [Segment(round(s.start, 1), round(s.end, 1), s.text.strip()) for s in segments if s.text.strip()]
 
@@ -177,12 +184,11 @@ class GeminiTranscriber(Transcriber):
     DOWN_SECONDS = 600
     PERMANENT = (400, 401, 403, 404, 422)  # a bad key or a model that doesn't exist: trying again won't help
 
-    def __init__(self, api_key: str, model: str = "gemini-transcribe-1", terms: str = DEFAULT_TERMS,
+    def __init__(self, api_key: str, model: str = "gemini-transcribe-1",
                  language: str = "he-IL", timeout_seconds: int = 90, extractor: AudioExtractor | None = None,
                  sleep=time.sleep, clock=time.monotonic):
         self.api_key = api_key
         self.model = model
-        self.vocabulary = [t.strip() for t in terms.split(",") if t.strip()]
         self.language = language
         self.timeout_seconds = timeout_seconds
         self.extractor = extractor or AudioExtractor()
@@ -190,17 +196,17 @@ class GeminiTranscriber(Transcriber):
         self.clock = clock
         self._down_until = 0.0
 
-    def transcribe(self, media_path: str, hint: str | None = None) -> list[Segment]:
-        """Send the audio and join the words into lines. The hint isn't used: this model gets a list of terms instead."""
+    def transcribe(self, media_path: str, hint: LessonHint | None = None) -> list[Segment]:
+        """Send the audio with the lesson's terms, and join the words into lines."""
         with tempfile.TemporaryDirectory() as tmp:
             audio = self.extractor.compress(media_path, tmp)
-            return group_words(self._request_with_retries(audio))
+            return group_words(self._request_with_retries(audio, (hint or LessonHint()).terms))
 
-    def _request_with_retries(self, audio: str) -> list[Word]:
+    def _request_with_retries(self, audio: str, terms: tuple[str, ...]) -> list[Word]:
         delays = () if self.clock() < self._down_until else self.DELAYS
         for delay in (*delays, None):
             try:
-                words, text = self._request(audio)
+                words, text = self._request(audio, terms)
                 check_words(words, text)
                 self._down_until = 0.0
                 return words
@@ -223,7 +229,7 @@ class GeminiTranscriber(Transcriber):
                 return getattr(err, name)
         return None
 
-    def _request(self, audio: str) -> tuple[list[Word], str]:
+    def _request(self, audio: str, terms: tuple[str, ...]) -> tuple[list[Word], str]:
         """One request: upload the audio, transcribe it, and delete the upload. Returns the words and the whole text."""
         from google import genai
         from google.genai import types
@@ -242,7 +248,7 @@ class GeminiTranscriber(Transcriber):
                 input=[{"type": "audio", "uri": uploaded.uri, "mime_type": "audio/ogg"}],
                 generation_config={"transcription_config": {
                     "language_codes": [self.language],
-                    "custom_vocabulary": self.vocabulary,
+                    "custom_vocabulary": list(terms),
                     "mode": {"type": "verbatim", "timestamp_granularities": ["word"]},
                 }},
             )
@@ -279,7 +285,7 @@ class FallbackTranscriber(Transcriber):
         self.parallel = primary.parallel
         self._one_at_a_time = threading.Lock()
 
-    def transcribe(self, media_path: str, hint: str | None = None) -> list[Segment]:
+    def transcribe(self, media_path: str, hint: LessonHint | None = None) -> list[Segment]:
         try:
             return self.primary.transcribe(media_path, hint=hint)
         except Exception:

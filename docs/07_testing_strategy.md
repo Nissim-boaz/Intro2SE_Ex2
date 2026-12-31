@@ -21,10 +21,10 @@ Show that each class in the services layer (see [components](05_components.md)) 
 
 ## What is not covered by automated tests, and why
 - **The JavaScript in the browser** (playing and decoding the sound, the chat screen). It depends on a real speaker, a real microphone and the phone's browser, so it is checked by hand on phones, with the `/debug/audio` page. The server side of every request it makes is tested.
-- **The quality of the AI output.** A test can check the format and the rules (deductions that add up to what the grade lost, a suggestion that stays hidden until the lecturer approves it), but not whether a summary is good. We checked that on a real recording and a real submission.
+- **The quality of the AI output.** A test can check the format and the rules (deductions that add up to what the grade lost, a suggestion that stays hidden until the lecturer approves it), but not whether a summary is good. We checked that by hand, on a real submission and on a real 87-minute probability class: we compared the summary, the chapters and the feedback with what is said in the recording. The check found real problems, such as a claim about the wrong thing, one chapter of 46 minutes and formulas shown backwards, and we changed the prompts, the choice of models and the page because of it.
 
 ## Test map
-267 tests in 20 files, all passing.
+310 tests in 21 files, all passing.
 
 | Class under test | File | Tests | What it checks |
 |---|---|---|---|
@@ -36,6 +36,7 @@ Show that each class in the services layer (see [components](05_components.md)) 
 | `PollService` | `test_polls.py` | 13 | one vote per user that can be changed, the creator doesn't vote, anonymous and open polls, only lecturers create |
 | `RecordingService`, `BackgroundJobRunner`, `LessonSummarizer`, `GeminiProvider` | `test_recordings.py` | 35 | status flow, a failed summary keeps the transcript, retry, drafts hidden from students, editing, private feedback, Gemini retry and fallback |
 | `RecordingUploads`, `AudioSplitter`, `ChunkedTranscription`, `GeminiTranscriber`, `FallbackTranscriber` | `test_long_recordings.py` | 25 | continuing a cut-off upload, private uploads, size and disk limits, cuts at quiet moments with nothing lost, a retry transcribes only the missing parts, waiting when Gemini is busy, impossible transcripts refused, the local backup |
+| `GeminiProvider`, `CourseTermsWriter`, `BackgroundJobRunner`, formulas (`text.py`) | `test_lesson_texts.py` | 43 | waiting for a good model without using up the daily quota, a summary from the backup model is marked and can be replaced, the time of a quote, the terms of the course, feedback doesn't hold up a recording, formulas inside Hebrew |
 | `AssignmentService` | `test_assignments.py` | 11 | late submissions, replacing a file until grades are published, hidden grades, appeals, permissions |
 | `ExamService`, `Gradebook` | `test_gradebook.py` | 14 | weights up to 100%, only published grades count, grade import, solution publishing closes submission, zeros, exam appeals |
 | `AIGradingService`, `SubmissionReviewer`, `ClassComparer` | `test_ai_grading.py` | 10 | suggestions only, approve one or all, class note, copy flag, only new work is reviewed, deductions in the feedback, reading documents |

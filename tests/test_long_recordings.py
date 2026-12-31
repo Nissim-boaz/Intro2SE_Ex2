@@ -197,7 +197,7 @@ class _ApiError(Exception):
 def _gemini(script):
     """A GeminiTranscriber with scripted answers instead of the network. It records how long it waited."""
     class Scripted(GeminiTranscriber):
-        def _request(self, audio):
+        def _request(self, audio, terms):
             self.requests += 1
             result = script.pop(0)
             if isinstance(result, Exception):

@@ -11,9 +11,9 @@ from dataclasses import dataclass
 
 from ..errors import NotFound, ValidationError
 from .content import FileStore
-from .llm import LessonSummarizer, LLMError
+from .llm import CourseTermsWriter, LessonFeedbackWriter, LessonSummarizer, LLMError
 from .long_transcription import AudioSplitter, Chunk, ChunkedTranscription
-from .transcription import Segment, Transcriber, build_transcriber, transcription_hint
+from .transcription import DEFAULT_TERMS, LessonHint, Segment, Transcriber, build_transcriber
 
 log = logging.getLogger(__name__)
 
@@ -51,14 +51,16 @@ class Recording:
     feedback_at: float = 0.0
     transcript_edited_at: float = 0.0
     uploaded_by: int | None = None     # who uploaded it. Only they get the personal feedback
+    summary_weak: bool = False         # the backup model wrote the summary, so the lecturer may ask for a new one
 
     @property
     def can_request_feedback(self) -> bool:
-        """One feedback per recording. New feedback is allowed only if the lecturer edited the transcript after it was written."""
+        """One feedback per recording. New feedback is allowed only if the lecturer edited the transcript after it was written,
+        or if the backup model wrote it."""
         if self.processing or not self.transcript or self.feedback_status == "pending":
             return False
         if self.feedback_status == "ready":
-            return self.transcript_edited_at > self.feedback_at
+            return self.transcript_edited_at > self.feedback_at or bool((self.feedback or {}).get("weak"))
         return True  # not written yet, failed, or cancelled
 
     @property
@@ -86,7 +88,7 @@ class Recording:
             json.loads(r["transcript_json"]), r["summary"], json.loads(r["key_points_json"]),
             json.loads(r["chapters_json"]), r["error"], r["created_at"], bool(r["published"]),
             r["feedback_status"], json.loads(r["feedback_json"]) if r["feedback_json"] else None, r["feedback_error"],
-            r["feedback_job"], r["feedback_at"], r["transcript_edited_at"], r["uploaded_by"],
+            r["feedback_job"], r["feedback_at"], r["transcript_edited_at"], r["uploaded_by"], bool(r["summary_weak"]),
         )
 
 
@@ -205,6 +207,7 @@ class RecordingService:
             summary=(summary or "").strip(),
             key_points_json=json.dumps([p.strip() for p in key_points if p and p.strip()], ensure_ascii=False),
             chapters_json=json.dumps(cleaned_chapters, ensure_ascii=False),
+            summary_weak=0,  # the lecturer went over it
         )
         return self.get(recording_id)
 
@@ -261,11 +264,11 @@ class RecordingService:
         rec = self.get(recording_id)
         job = rec.feedback_job if job is None else job
         try:
-            fb = writer.write([Segment(**s) for s in rec.transcript])
+            fb = writer.write([Segment(**s) for s in rec.transcript], course=self._course(rec)["name"])
             fields = dict(
                 feedback_status="ready",
                 feedback_json=json.dumps(
-                    {"overall": fb.overall, "strengths": fb.strengths, "items": fb.items}, ensure_ascii=False
+                    {"overall": fb.overall, "strengths": fb.strengths, "items": fb.items, "weak": fb.weak}, ensure_ascii=False
                 ),
                 feedback_error="",
                 feedback_at=time.time(),
@@ -313,6 +316,13 @@ class RecordingService:
             raise ValidationError("אפשר לנסות שוב רק הקלטה שנכשלה")
         self._set(recording_id, status="uploaded", error="")
 
+    def rewrite_summary(self, recording_id: int) -> None:
+        """Queue a new summary in place of one that the backup model wrote. The transcript is there, so only the summary runs."""
+        rec = self.get(recording_id)
+        if rec.processing or not rec.summary_weak:
+            raise ValidationError("אפשר לכתוב מחדש רק סיכום שנכתב במודל הגיבוי")
+        self._set(recording_id, status="summarizing")
+
     def progress(self, recording_id: int) -> int | None:
         """How much of the transcription is done, in percent. None when it isn't being transcribed in parts right now."""
         row = self.db.execute(
@@ -328,25 +338,31 @@ class RecordingService:
         self.db.execute(f"UPDATE recordings SET {cols} WHERE id = ?", (*fields.values(), recording_id))
         self.db.commit()
 
+    def _course(self, rec: Recording) -> sqlite3.Row:
+        """The name and description of the recording's course: context for the transcription and for the AI."""
+        return self.db.execute("SELECT name, description FROM courses WHERE id = ?", (rec.course_id,)).fetchone()
+
     def process(self, recording_id: int, transcriber: Transcriber, summarizer: LessonSummarizer,
-                splitter: AudioSplitter | None = None) -> Recording:
+                splitter: AudioSplitter | None = None, terms_writer: CourseTermsWriter | None = None) -> Recording:
         """Transcribe (if there is no transcript yet), then summarize. Any error marks the recording as failed.
         The transcript is saved even if the summary fails, so a retry summarizes without transcribing again.
         With a splitter the recording is transcribed in parts, and a retry continues from the parts that are done.
+        With a terms_writer the transcriber also gets the professional terms of this course.
         """
         rec = self.get(recording_id)
         segments = [Segment(**s) for s in rec.transcript]
         try:
             if not segments:
-                segments = self._transcribe(rec, transcriber, splitter)
+                segments = self._transcribe(rec, transcriber, splitter, terms_writer)
             self._set(recording_id, status="summarizing")
-            result = summarizer.summarize(segments)
+            result = summarizer.summarize(segments, course=self._course(rec)["name"])
             self._set(
                 recording_id,
                 status="ready",
                 summary=result.summary,
                 key_points_json=json.dumps(result.key_points, ensure_ascii=False),
                 chapters_json=json.dumps(result.chapters, ensure_ascii=False),
+                summary_weak=int(result.weak),
                 error="",
             )
         except (LLMError, RuntimeError, OSError) as err:
@@ -357,11 +373,22 @@ class RecordingService:
             self._set(recording_id, status="failed", error=f"שגיאה לא צפויה: {err}"[:500])
         return self.get(recording_id)
 
-    def _transcribe(self, rec: Recording, transcriber: Transcriber, splitter: AudioSplitter | None) -> list[Segment]:
-        """Transcribe the file with the course name as a hint, and save the transcript."""
+    def _hint(self, rec: Recording, terms_writer: CourseTermsWriter | None) -> LessonHint:
+        """The course's name and terms for the transcriber. If the AI can't list the terms, the default ones are enough."""
+        course = self._course(rec)
+        terms: list[str] = []
+        if terms_writer:
+            try:
+                terms = terms_writer.write(course["name"], course["description"])
+            except LLMError as err:
+                log.warning("no terms for course %s: %s", rec.course_id, err)
+        return LessonHint(course["name"], tuple(dict.fromkeys([*terms, *DEFAULT_TERMS])))
+
+    def _transcribe(self, rec: Recording, transcriber: Transcriber, splitter: AudioSplitter | None,
+                    terms_writer: CourseTermsWriter | None) -> list[Segment]:
+        """Transcribe the file with the course's name and terms as a hint, and save the transcript."""
         self._set(rec.id, status="transcribing")
-        course = self.db.execute("SELECT name FROM courses WHERE id = ?", (rec.course_id,)).fetchone()
-        hint = transcription_hint(course["name"] if course else "")
+        hint = self._hint(rec, terms_writer)
         media = str(self.files.path(rec.file_path))
         if splitter is None:
             segments = transcriber.transcribe(media, hint=hint)
@@ -395,68 +422,83 @@ class RecordingService:
 
 
 class BackgroundJobRunner:
-    """A single thread that handles the jobs in order. If Whisper is needed, its model is loaded once and stays in memory.
-
-    Two kinds of jobs: ("process", id) for transcription and summary, and ("feedback", id, job) for the lecturer's feedback.
+    """Two threads, each with its own queue: one transcribes and summarizes, the other writes the lecturer's feedback.
+    The feedback may wait a few minutes for a good model, and a new recording shouldn't wait behind it.
+    If Whisper is needed, its model is loaded once and stays in memory.
     """
+
+    # People study from the summary and learn from the feedback, so these wait for a good model.
+    # The list of terms only helps the transcription, and the fastest model writes it well enough.
+    PATIENT = {"timeout_seconds": 150, "patience_seconds": 480}
+    QUICK = {"timeout_seconds": 20, "attempts": 1, "prefer_fast": True}
 
     def __init__(self, db_path: str, files: FileStore, transcriber: Transcriber, provider_factory):
         self.db_path = db_path
         self.files = files
         self.transcriber = transcriber
-        self.provider_factory = provider_factory  # built again for each job, to pick up a new key from .env
-        self.jobs: "queue.Queue[tuple]" = queue.Queue()
-        self.thread = threading.Thread(target=self._run, name="recordings", daemon=True)
+        self.provider_factory = provider_factory  # called again for each job, with PATIENT or QUICK
+        self.recordings: "queue.Queue[tuple]" = queue.Queue()  # (recording id,)
+        self.feedback: "queue.Queue[tuple]" = queue.Queue()    # (recording id, job number)
 
     def start(self) -> None:
-        """Queue what was left from the previous run, then start the thread."""
+        """Queue what was left from the previous run, then start the threads."""
         from ..db import connect
 
         conn = connect(self.db_path)
         try:  # what was left from the previous run
             service = RecordingService(conn, self.files)
             for rid in service.pending_ids():
-                self.jobs.put(("process", rid, None))
+                self.enqueue(rid)
             for rid, job in service.pending_feedback_ids():
-                self.jobs.put(("feedback", rid, job))
+                self.enqueue_feedback(rid, job)
         finally:
             conn.close()
-        self.thread.start()
+        threading.Thread(target=self._run, args=(self.recordings, self._process), name="recordings", daemon=True).start()
+        threading.Thread(target=self._run, args=(self.feedback, self._write_feedback), name="feedback", daemon=True).start()
 
     def enqueue(self, recording_id: int) -> None:
         """Queue a recording for transcription and summary."""
-        self.jobs.put(("process", recording_id, None))
+        self.recordings.put((recording_id,))
 
     def enqueue_feedback(self, recording_id: int, job: int) -> None:
         """Queue the writing of feedback."""
-        self.jobs.put(("feedback", recording_id, job))
+        self.feedback.put((recording_id, job))
 
-    def _run(self) -> None:
-        """The thread's loop: take the next job and run it with its own DB connection."""
+    def _run(self, jobs: queue.Queue, work) -> None:
+        """A thread's loop: take the next job and run it with its own DB connection."""
         from ..db import connect
-        from .llm import LessonFeedbackWriter
 
         while True:
-            kind, rid, job = self.jobs.get()
+            job = jobs.get()
             conn = connect(self.db_path)
             try:
-                service = RecordingService(conn, self.files)
-                try:
-                    provider = self.provider_factory()
-                except LLMError as err:
-                    provider = _FailingProvider(str(err))
-                if kind == "feedback":
-                    service.write_feedback(rid, LessonFeedbackWriter(provider), job)
-                else:
-                    service.process(rid, self.transcriber, LessonSummarizer(provider), AudioSplitter())
+                work(RecordingService(conn, self.files), *job)
             except NotFound:
-                pass
+                pass  # the recording was deleted in the meantime
+            except Exception:  # one bad job must not stop the ones after it
+                log.exception("a recording job failed: %s", job)
             finally:
                 conn.close()
+
+    def _process(self, service: RecordingService, recording_id: int) -> None:
+        service.process(recording_id, self.transcriber, LessonSummarizer(self._provider(self.PATIENT)),
+                        AudioSplitter(), CourseTermsWriter(self._provider(self.QUICK)))
+
+    def _write_feedback(self, service: RecordingService, recording_id: int, job: int) -> None:
+        service.write_feedback(recording_id, LessonFeedbackWriter(self._provider(self.PATIENT)), job)
+
+    def _provider(self, options: dict):
+        """The model layer for one job. Without a key, a provider that explains what is missing."""
+        try:
+            return self.provider_factory(**options)
+        except LLMError as err:
+            return _FailingProvider(str(err))
 
 
 class _FailingProvider:
     """When there is no GEMINI_API_KEY: every try returns the same clear message."""
+
+    weak = False
 
     def __init__(self, message: str):
         self.message = message
@@ -479,7 +521,7 @@ def start_runner(app) -> None:
         cfg["DATABASE"],
         FileStore(cfg["UPLOAD_DIR"]),
         build_transcriber(cfg),
-        lambda: GeminiProvider(cfg["GEMINI_API_KEY"], cfg["GEMINI_MODEL"], cfg["GEMINI_FALLBACK_MODELS"]),
+        lambda **options: GeminiProvider(cfg["GEMINI_API_KEY"], cfg["GEMINI_MODEL"], cfg["GEMINI_FALLBACK_MODELS"], **options),
     )
     runner.start()
     app.extensions["recording_runner"] = runner

@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS recordings (
     transcript_edited_at REAL NOT NULL DEFAULT 0, -- משוב חדש מותר רק אם התמלול נערך אחרי המשוב
     uploaded_by     INTEGER REFERENCES users(id) ON DELETE SET NULL, -- המשוב האישי שייך לו
     parts_total     INTEGER NOT NULL DEFAULT 0,  -- לכמה חלקים ההקלטה חולקה לתמלול
+    summary_weak    INTEGER NOT NULL DEFAULT 0,  -- 1: הסיכום נכתב במודל הגיבוי, ואפשר לבקש סיכום חדש
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

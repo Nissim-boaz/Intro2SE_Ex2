@@ -37,9 +37,12 @@ class Config:
     # A pause between submissions in AI grading, because the free tier limits requests per minute
     AI_GRADING_DELAY = float(os.environ.get("AI_GRADING_DELAY", "4"))
     GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
-    # Backup models for when the main one is busy, separated by commas
+    # Backup models for when the main one is busy or its free daily quota is used up, from the best to the weakest,
+    # separated by commas. The last one answers almost always, and makes more mistakes
     GEMINI_FALLBACK_MODELS = [
-        m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash-lite").split(",") if m.strip()
+        m.strip() for m in os.environ.get(
+            "GEMINI_FALLBACK_MODELS", "gemini-helium,gemini-4-hydrogen,gemini-3.6-flash,gemini-3.5-flash-lite"
+        ).split(",") if m.strip()
     ]
     # Who transcribes recordings: "gemini" (fast; Whisper is the backup) or "whisper" (the audio stays on this computer)
     TRANSCRIBER = os.environ.get("TRANSCRIBER", "gemini").strip().lower()

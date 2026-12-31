@@ -687,6 +687,8 @@ button.poll-opt:focus-visible { outline: 2px solid var(--brand); border-radius: 
 .recording-grid h3 { margin-bottom: 6px; }
 .recording-summary { line-height: 1.65; max-width: 65ch; }
 .key-points { margin: 0; padding-inline-start: 20px; display: grid; gap: 6px; }
+.one-line { white-space: nowrap; }  /* a short formula, see text.py */
+.chapters .one-line { white-space: normal; }  /* the column is too narrow there */
 .chapters ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .chapters button {
   all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; gap: 12px; align-items: baseline;
@@ -875,12 +877,18 @@ body.chat-fullscreen { overflow: hidden; }
 .rec-layout { display: grid; gap: 16px; align-items: start; }
 @media (min-width: 960px) { .rec-layout { grid-template-columns: minmax(0, 1fr) 320px; } .rec-side { position: sticky; top: 76px; } }
 .rec-main { display: grid; gap: 16px; min-width: 0; }
+@media (max-width: 959.98px) {  /* on a phone the chapters come right after the player, not at the end of a long page */
+  .rec-main { display: contents; }
+  .rec-main > .player { order: -2; }
+  .rec-side { order: -1; }
+}
 .rec-page .player video { border-radius: var(--r-lg); box-shadow: var(--shadow); max-height: 70vh; }
 .audio-stage {
   aspect-ratio: 16 / 6; border-radius: var(--r-lg); margin-bottom: 10px; display: grid; place-items: center; font-size: 64px; color: #fff;
   background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 70%, #000), var(--brand));
 }
 .rec-side .chapters ol { max-height: 60vh; overflow: auto; }
+@media (max-width: 959.98px) { .rec-side .chapters ol { max-height: 40vh; } }
 .rec-side .chapters button:hover { background: var(--fill); }
 
 /* ---------- recording drafts and edit mode ---------- */

@@ -15,18 +15,18 @@
   {% if rec.feedback_status == 'pending' %}
     <div class="feedback-wait">
       <span class="spinner" aria-hidden="true"></span>
-      <span class="grow">כותב משוב על השיעור. זה לוקח בערך דקה, והעמוד יתעדכן לבד.</span>
+      <span class="grow">כותב משוב על השיעור. זה לוקח דקה או שתיים, וכשיש עומס אצל Google עד עשר דקות. העמוד יתעדכן לבד, ואפשר גם לסגור אותו.</span>
       <form method="post" action="{{ url_for('recordings.cancel_feedback', recording_id=rec.id) }}" data-once>
         <button class="icon-btn" aria-label="בטל את כתיבת המשוב" title="בטל">✕</button>
       </form>
     </div>
 
   {% elif rec.feedback_status == 'ready' and fb %}
-    {% if fb.overall %}<p class="feedback-overall">{{ fb.overall }}</p>{% endif %}
+    {% if fb.overall %}<p class="feedback-overall">{{ fb.overall|formulas }}</p>{% endif %}
 
     {% if fb.strengths %}
     <h3 class="feedback-sub">מה עבד טוב</h3>
-    <ul class="feedback-strengths">{% for s in fb.strengths %}<li>{{ s }}</li>{% endfor %}</ul>
+    <ul class="feedback-strengths">{% for s in fb.strengths %}<li>{{ s|formulas }}</li>{% endfor %}</ul>
     {% endif %}
 
     <h3 class="feedback-sub">מה אפשר לשפר</h3>
@@ -38,9 +38,9 @@
           <span class="pill feedback-cat feedback-cat-{{ it.category }}">{{ feedback_labels.get(it.category, it.category) }}</span>
           <button type="button" class="chapter-time" data-seek="{{ it.start }}" dir="ltr" title="שמע את הקטע">{{ it.start|clock }}</button>
         </div>
-        {% if it.quote %}<blockquote>״{{ it.quote }}״</blockquote>{% endif %}
-        <p>{{ it.issue }}</p>
-        {% if it.suggestion %}<p class="feedback-suggestion"><strong>בפעם הבאה:</strong> {{ it.suggestion }}</p>{% endif %}
+        {% if it.quote %}<blockquote>״{{ it.quote|formulas }}״</blockquote>{% endif %}
+        <p>{{ it.issue|formulas }}</p>
+        {% if it.suggestion %}<p class="feedback-suggestion"><strong>בפעם הבאה:</strong> {{ it.suggestion|formulas }}</p>{% endif %}
       </li>
       {% endfor %}
     </ol>
@@ -49,8 +49,9 @@
     {% endif %}
     <p class="xsmall muted" style="margin-top:12px">המשוב נכתב אוטומטית מתוך התמלול, ולפעמים הוא טועה. אם הערה לא נראית לך נכונה, לחץ על הזמן ושמע את הקטע.</p>
     {% if rec.can_request_feedback %}
+    {% if fb.weak %}<p class="xsmall muted" style="margin-top:6px">המודלים הטובים של Gemini לא היו זמינים, ולכן המשוב נכתב במודל גיבוי שטועה יותר. אפשר לבקש משוב חדש.</p>{% endif %}
     <form method="post" action="{{ url_for('recordings.request_feedback', recording_id=rec.id) }}" data-once style="margin-top:10px">
-      <button class="btn btn-sm btn-quiet">כתוב משוב מחדש לפי התמלול המתוקן</button>
+      <button class="btn btn-sm btn-quiet">{{ 'כתוב משוב חדש' if fb.weak else 'כתוב משוב מחדש לפי התמלול המתוקן' }}</button>
     </form>
     {% else %}
     <p class="xsmall muted" style="margin-top:6px">משוב נכתב פעם אחת להקלטה. אם תתקן ותשמור את התמלול, תוכל לכתוב משוב חדש לפיו.</p>

@@ -89,7 +89,7 @@
         {% if mine.appeal_status == 'accepted' and mine.original_grade is not none %}<s class="grade-old">{{ mine.original_grade }}</s>{% endif %}
         <strong>{{ mine.grade }}</strong><span>/100</span>
       </div>
-      {% if mine.feedback %}<p class="grade-note" dir="auto">{{ mine.feedback }}</p>{% else %}<p class="muted small">אין הערות מהמרצה.</p>{% endif %}
+      {% if mine.feedback %}<p class="grade-note" dir="auto">{{ mine.feedback|formulas }}</p>{% else %}<p class="muted small">אין הערות מהמרצה.</p>{% endif %}
     </div>
 
     {% if mine.can_appeal %}
