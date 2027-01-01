@@ -105,6 +105,16 @@ def test_retry_only_failed(recs, people):
         recs.retry(rec.id)
 
 
+def test_parse_json_reads_code_that_was_copied_as_it_is():
+    # a line of code inside the answer, with a backslash and a tab that the model didn't mark as JSON asks
+    assert parse_json('{"quote": "\\s+ and \\\\d and \\u05d0 and C:\\users"}') == {"quote": "\\s+ and \\d and א and C:\\users"}
+    assert parse_json('{"quote": "\tx = 1"}') == {"quote": "\tx = 1"}
+    with pytest.raises(LLMError):  # and not another kind of error, so the model is asked again
+        parse_json('{"grade": 90, "reason": ')
+    with pytest.raises(LLMError):
+        parse_json('{"grade": 90, {"a": 1}')
+
+
 def test_parse_json_handles_code_fence():
     assert parse_json('```json\n{"a": 1}\n```') == {"a": 1}
     assert parse_json('הנה: {"a": 2}') == {"a": 2}

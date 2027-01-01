@@ -79,6 +79,15 @@ ADDED_COLUMNS = {
     ("assignments", "solution_path"): "TEXT NOT NULL DEFAULT ''",
     ("assignments", "solution_name"): "TEXT NOT NULL DEFAULT ''",
     ("assignments", "solution_published"): "INTEGER NOT NULL DEFAULT 0",
+    ("assignments", "allow_pairs"): "INTEGER NOT NULL DEFAULT 0",
+    ("submissions", "link"): "TEXT NOT NULL DEFAULT ''",
+    ("submissions", "repos"): "TEXT NOT NULL DEFAULT ''",
+    ("submissions", "code_path"): "TEXT NOT NULL DEFAULT ''",
+    ("submissions", "partner_id"): "INTEGER REFERENCES users(id) ON DELETE SET NULL",
+    ("submissions", "ai_checks"): "TEXT NOT NULL DEFAULT ''",
+    ("submissions", "ai_read"): "TEXT NOT NULL DEFAULT ''",
+    ("submissions", "ai_alert"): "TEXT NOT NULL DEFAULT ''",
+    ("submissions", "ai_weak"): "INTEGER NOT NULL DEFAULT 0",
 }
 
 

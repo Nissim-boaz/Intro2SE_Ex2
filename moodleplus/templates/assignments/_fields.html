@@ -1,7 +1,11 @@
 {# The assignment form fields, for "new" and "edit". With `a` set, the fields start from that assignment. #}
 <label>שם המטלה<input type="text" name="title" required maxlength="200" value="{{ a.title if a is defined else '' }}" placeholder="מטלה 3: דיאגרמת מחלקות"></label>
-<label>הנחיות<textarea name="description" rows="5" placeholder="מה צריך להגיש, באיזה פורמט, ובזוגות או לבד">{{ a.description if a is defined else '' }}</textarea></label>
+<label>הנחיות<textarea name="description" rows="5" placeholder="מה צריך להגיש ובאיזה פורמט">{{ a.description if a is defined else '' }}</textarea></label>
 <label>להגשה עד<input type="datetime-local" name="due" required value="{{ a.due_input if a is defined else '' }}"></label>
+<label class="switch">
+  <input type="checkbox" name="allow_pairs" value="1"{% if a is defined and a.allow_pairs %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span>
+  מותר להגיש גם בזוגות
+</label>
 <label>קובץ מצורף (לא חובה)<input type="file" name="file"></label>
 {% if a is defined and a.file_name %}
 <label class="switch">

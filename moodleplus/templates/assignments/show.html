@@ -3,13 +3,20 @@
 {% from "_search.html" import search_field %}
 {% set back_url = url_for('courses.show', course_id=course.id) ~ '#assignments' %}{% set back_label = course.name %}
 {% block title %}{{ a.title }} · {{ course.name }}{% endblock %}
+{# Where a deduction is, as a link: to the line in the code, or to the page of the PDF #}
+{% macro place(sub, d) -%}
+{% set where %}{% if d.file %}<bdi dir="ltr">{{ d.file }}</bdi>{{ ', ' if d.inside }}{% endif %}{{ d.inside }}{% endset %}
+{% if d.line or (d.file and d.page) %}<a class="ai-place" href="{{ url_for('assignments.code', submission_id=sub.id, file=d.file or none) }}#{{ 'L%d' % d.line if d.line else 'page=%d' % d.page }}">{{ where }}</a>
+{%- elif d.page %}<a class="ai-place" href="{{ url_for('assignments.submission_file', submission_id=sub.id) }}#page={{ d.page }}">{{ where }}</a>
+{%- else %}<span class="ai-place">{{ where }}</span>{% endif %}
+{%- endmacro %}
 {% block content %}
 {% set past = now > a.due_at %}
 <article class="asg-page stack">
   <header class="asg-head">
     <div>
       <h1>{{ a.title }}</h1>
-      <p class="muted">להגשה עד {{ a.due_at|when_he(now) }}{% if not past %} · {{ (a.due_at - now)|left_he }}{% endif %}</p>
+      <p class="muted">{{ 'המועד היה' if past else 'להגשה עד' }} {{ a.due_at|when_he(now) }}{% if not past %} · {{ (a.due_at - now)|left_he }}{% endif %}</p>
     </div>
     {% if is_student %}{{ student_status(a, mine, now, my_zero) }}{% endif %}
     {% if can_manage %}
@@ -39,7 +46,7 @@
   <section class="panel" id="solution">
     <div class="panel-head">
       <h2>פתרון לסטודנטים <span class="muted small" style="font-weight:400">לא חובה</span></h2>
-      {% if a.solution_name %}<span class="pill {{ 'pill-ok' if a.solution_published else 'pill-warn' }}">{{ 'פורסם' if a.solution_published else 'לא פורסם' }}</span>{% endif %}
+      {% if a.solution_name %}<span class="pill{{ '' if a.solution_published else ' pill-warn' }}">{{ 'פורסם' if a.solution_published else 'לא פורסם' }}</span>{% endif %}
     </div>
     {% if a.solution_name %}
     <div class="row solution-row">
@@ -79,10 +86,21 @@
     <h2 class="asg-h2">ההגשה שלך</h2>
     {% if mine %}
     <div class="sub-file">
-      <a class="file-chip" href="{{ url_for('assignments.submission_file', submission_id=mine.id) }}"><span dir="auto">{{ mine.file_name }}</span></a>
-      <span class="xsmall muted">הוגש {{ mine.submitted_at|when_he(now) }}</span>
-      {% if mine.late %}<span class="pill pill-warn">באיחור</span>{% endif %}
+      {% if mine.file_name %}<a class="file-chip" href="{{ url_for('assignments.submission_file', submission_id=mine.id) }}"><span dir="auto">{{ mine.file_name }}</span></a>{% endif %}
+      {% if mine.repos %}
+      <a class="file-chip" href="{{ url_for('assignments.code', submission_id=mine.id) }}">
+        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="m8.5 7-5 5 5 5m7-10 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>הקוד שהוגש</span>
+      </a>
+      {% endif %}
+      <span class="sub-when"><span class="xsmall muted">הוגש {{ mine.submitted_at|when_he(now) }}{% if mine.partner_name %} עם {{ mine.partner_name }}{% endif %}</span>
+      {% if mine.late %}<span class="pill pill-warn">באיחור</span>{% endif %}</span>
     </div>
+    {% if mine.repos %}
+    <p class="xsmall muted sub-note">האתר {{ 'מצא בקובץ קישור ל־GitHub ו' if not mine.link }}שמר עותק של {% for repo in mine.repos %}<bdi>{{ repo.title }}</bdi>{{ ' ושל ' if not loop.last }}{% endfor %}
+      {%- if mine.repos|length == 1 and mine.repos[0].committed_at %}, עם כל מה שעודכן בו עד {{ mine.repos[0].committed_at|when_he(now) }}{% endif %}. המרצה יבדוק את העותק הזה, גם אם הקוד ב־GitHub ישתנה אחר כך.</p>
+    {% endif %}
+    {% for note in get_flashed_messages(category_filter=['note']) %}<p class="note-warn sub-note" dir="auto">{{ note }}</p>{% endfor %}
     {% if mine.grade_visible %}
     <div class="grade-card">
       <div class="grade-num tone-{{ mine.grade|tone }}">
@@ -107,7 +125,7 @@
       <div class="appeal-head">
         <strong>הערעור שלך</strong>
         {% if mine.appeal_status == 'pending' %}<span class="pill pill-warn">ממתין לתשובת המרצה</span>
-        {% elif mine.appeal_status == 'accepted' %}<span class="pill pill-ok">התקבל, הציון עודכן</span>
+        {% elif mine.appeal_status == 'accepted' %}<span class="pill">התקבל, הציון עודכן</span>
         {% else %}<span class="pill pill-danger">נדחה</span>{% endif %}
       </div>
       <p class="appeal-text" dir="auto">{{ mine.appeal_text }}</p>
@@ -128,11 +146,33 @@
 
     {% if closed and not my_zero and not (mine and mine.grade_visible) %}<p class="note-info">{{ closed }}.</p>{% endif %}
     {% if not closed %}
+    {# after a mistake, the form comes back with what was typed in it #}
+    {% set link = typed_link or (mine.link if mine else '') %}
+    {% set partner_id = typed_partner or (mine.partner_id if mine else none) %}
     <form method="post" action="{{ url_for('assignments.submit', assignment_id=a.id) }}" enctype="multipart/form-data" class="stack submit-form" data-once>
       {% if past %}<p class="note-warn">המועד עבר. עדיין אפשר להגיש, וההגשה תסומן כמאחרת.</p>{% endif %}
-      <input type="file" name="file" required>
+      <input type="file" name="file">
+      <details class="link-box"{% if link %} open{% endif %}>
+        <summary>קישור ל־GitHub</summary>
+        <div class="stack">
+          <input type="text" inputmode="url" name="link" dir="ltr" maxlength="1000" aria-label="קישור ל־GitHub" placeholder="https://github.com/name/project" value="{{ link }}">
+          <p class="xsmall muted">קישור למאגר ציבורי, לענף או לתיקייה. הקוד נשמר כמו שהוא ברגע ההגשה. אם הקישור כבר כתוב בתוך הקובץ שלך, הוא נמצא לבד ואין צורך להעתיק אותו לכאן.</p>
+          {% if mine and mine.file_name %}
+          <label class="switch"><input type="checkbox" name="remove_file" value="1"><span class="switch-track" aria-hidden="true"></span>להגיש בלי הקובץ הקודם</label>
+          {% endif %}
+        </div>
+      </details>
+      {% if partners %}
+      <label>שותף להגשה
+        <select name="partner">
+          <option value="">לבד, בלי שותף</option>
+          {% for p in partners %}<option value="{{ p.id }}"{% if partner_id == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+        </select>
+        <span class="field-hint">מספיק שאחד מכם יגיש, וההגשה תופיע אצל שניכם.</span>
+      </label>
+      {% endif %}
       <button class="btn">{{ 'הגש מחדש' if mine else 'הגש' }}</button>
-      {% if mine %}<p class="xsmall muted">הגשה חדשה מחליפה את הקובץ הקודם. אפשר להגיש מחדש עד שהמרצה מפרסם את הציונים.</p>{% endif %}
+      {% if mine %}<p class="xsmall muted">הגשה חדשה מחליפה את הקודמת, וקובץ שלא תחליף נשאר. אפשר להגיש מחדש עד שהמרצה מפרסם את הציונים.</p>{% endif %}
     </form>
     {% endif %}
   </section>
@@ -147,7 +187,7 @@
     <div class="grow">
       {% if a.grades_published %}
       <strong>הציונים פורסמו.</strong>
-      <span>הסטודנטים רואים את הציון וההערה. ציון שתשנה מעכשיו יתעדכן אצלם מיד.{% if appeals %} יש {{ appeals }} ערעורים פתוחים.{% endif %}</span>
+      <span>הסטודנטים רואים את הציון וההערה. ציון שתשנה מעכשיו יתעדכן אצלם מיד.{% if appeals %} יש {{ appeals|count_he('ערעור פתוח אחד', 'ערעורים פתוחים') }}.{% endif %}</span>
       {% else %}
       <strong>הציונים עוד לא פורסמו.</strong>
       <span>נבדקו {{ graded_count }} מתוך {{ submitted }} הגשות. הסטודנטים יראו את הציונים כולם יחד, כשתפרסם.</span>
@@ -187,8 +227,9 @@
           <div class="title">{{ student.name }}</div>
           {% if sub %}
           <div class="xsmall muted">
-            <a href="{{ url_for('assignments.submission_file', submission_id=sub.id) }}" dir="auto">{{ sub.file_name }}</a>
-            · {{ sub.submitted_at|when_he(now) }}
+            {% if sub.file_name %}<a href="{{ url_for('assignments.submission_file', submission_id=sub.id) }}" dir="auto">{{ sub.file_name }}</a> · {% endif %}
+            {% if sub.has_files_to_show %}<a href="{{ url_for('assignments.code', submission_id=sub.id) }}">{{ 'הקוד שהוגש' if sub.repos else 'צפייה בקבצים' }}</a> · {% endif %}
+            {{ sub.submitted_at|when_he(now) }}{% if sub.partner_name %} · עם {{ sub.partner_name }}{% endif %}
           </div>
           {% endif %}
         </div>
@@ -202,8 +243,8 @@
           {% endif %}
         {% else %}
           {% if sub.late %}<span class="pill pill-warn">באיחור</span>{% endif %}
-          {% if sub.ai_flag %}<span class="pill pill-danger ai-flag" title="{{ sub.ai_flag }}">⚠ {{ 'דמיון חשוד' if 'דומה' in sub.ai_flag else 'לא קשור' }}</span>{% endif %}
-          {% if sub.ai_ready and not sub.graded %}<span class="pill pill-ai" title="הצעת ציון של ה-AI">AI {{ sub.ai_grade }}</span>{% endif %}
+          {% if sub.ai_flag %}<span class="pill pill-danger ai-flag" title="{{ sub.ai_flag }}">⚠ {{ 'דמיון חשוד' if 'דומה' in sub.ai_flag else 'פנייה לבודק' if 'לבודק' in sub.ai_flag else 'לא קשור' }}</span>{% endif %}
+          {% if sub.ai_ready and not sub.graded %}<span class="pill" title="הצעת ציון של ה-AI">AI {{ sub.ai_grade }}</span>{% endif %}
           {% if sub.appeal_status == 'accepted' %}<span class="pill" title="הציון לפני הערעור: {{ sub.original_grade }}">ערעור התקבל</span>
           {% elif sub.appeal_status == 'rejected' %}<span class="pill">ערעור נדחה</span>{% endif %}
           <details class="grade-box"{% if sub.appeal_status == 'pending' %} open{% endif %}>
@@ -215,6 +256,9 @@
               <p class="appeal-text" dir="auto"><strong>הערעור:</strong> {{ sub.appeal_text }}</p>
               <label>ציון חדש (אם מקבלים)<input type="number" name="grade" min="0" max="100" inputmode="numeric" value="{{ sub.grade }}"></label>
               <label>תשובה לסטודנט<textarea name="reply" rows="3" placeholder="לא חובה. רק הסטודנט רואה"></textarea></label>
+              {% if sub.partner_name %}
+              <label class="switch"><input type="checkbox" name="with_partner" value="1"{% if sub.same_as_partner %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span>הציון החדש גם ל{{ sub.partner_name }}</label>
+              {% endif %}
               <div class="row">
                 <button class="btn btn-sm" name="decision" value="accept">קבל ועדכן ציון</button>
                 <button class="btn btn-sm btn-danger" name="decision" value="reject">דחה</button>
@@ -225,16 +269,46 @@
             {% if sub.ai_ready %}
             <div class="ai-suggest">
               <div class="ai-suggest-head">
-                <span class="pill pill-ai">הצעת AI: {{ sub.ai_grade }}</span>
+                <strong>הצעת AI: {{ sub.ai_grade }}</strong>
+                {% if sub.ai_weak %}<span class="pill pill-warn" title="המודלים הטובים היו עמוסים. אפשר לבדוק שוב מהחלק של הבדיקה עם AI, למעלה">נכתב במודל הפשוט</span>{% endif %}
                 {% if sub.graded %}
                 <button type="button" class="btn btn-quiet btn-sm" data-fill-feedback="{{ sub.ai_student_feedback }}" data-fill-grade="{{ sub.ai_grade }}">השתמש במשוב של ה-AI</button>
                 {% endif %}
               </div>
-              {% if sub.ai_reason %}<p dir="auto"><strong>נימוק (רק לך):</strong> {{ sub.ai_reason }}</p>{% endif %}
+              {% if sub.ai_error %}<p class="xsmall muted">הבדיקה החוזרת לא הצליחה, ולכן זו ההצעה הקודמת.</p>{% endif %}
+              {% if sub.ai_reason %}<p><strong>נימוק (רק לך):</strong> {{ sub.ai_reason|formulas }}</p>{% endif %}
               {% if sub.ai_deductions %}
               <ul class="ai-deductions">
-                {% for points, reason in sub.ai_deductions %}<li><b dir="ltr">−{{ points|grade }}</b> <span dir="auto">{{ reason }}</span></li>{% endfor %}
+                {% for d in sub.ai_deductions %}
+                <li><b dir="ltr">−{{ d.points|grade }}</b> <span>{{ d.reason|formulas }}
+                  {% if d.where %}{{ place(sub, d) }}{% endif %}</span></li>
+                {% endfor %}
               </ul>
+              {% endif %}
+              {% if sub.ai_checks %}
+              {% set unmet = sub.ai_checks|rejectattr('ok')|list|length %}
+              <details class="ai-checks">
+                <summary>{{ 'נבדקה דרישה אחת' if sub.ai_checks|length == 1 else 'נבדקו %d דרישות' % sub.ai_checks|length }}
+                  {%- if not unmet %}, והכול מולא{% else %}. {{ unmet|count_he('אחת מהן לא מולאה במלואה', 'מהן לא מולאו במלואן') }}{% endif %}</summary>
+                <ul>
+                  {% for c in sub.ai_checks %}
+                  <li{% if not c.ok %} class="unmet"{% endif %}><b role="img" aria-label="{{ 'מולא' if c.ok else 'לא מולא במלואו' }}">{{ '✓' if c.ok else '✗' }}</b>
+                    <span>{{ c.what|formulas }}{% if c.missing %}<span class="missing">{{ c.missing|formulas }}</span>{% endif %}
+                      {%- if c.found %}<span class="found">{{ c.found|formulas }}</span>{% endif %}</span></li>
+                  {% endfor %}
+                </ul>
+              </details>
+              {% endif %}
+              {% if sub.ai_read.missed %}
+              <div class="ai-missed"><strong>ה-AI לא קרא את כל ההגשה:</strong>
+                <ul>{% for note in sub.ai_read.missed %}<li dir="auto">{{ note }}</li>{% endfor %}</ul>
+              </div>
+              {% endif %}
+              {% if sub.ai_read.files > 1 or sub.ai_read.skipped %}
+              <details class="ai-read xsmall muted">
+                <summary>ה-AI קרא {{ sub.ai_read.files|count_he('קובץ אחד', 'קבצים') }}{% if sub.ai_read.skipped %}, ויש קבצים שלא נשלחו אליו{% endif %}</summary>
+                {% if sub.ai_read.skipped %}<ul>{% for note in sub.ai_read.skipped %}<li dir="auto">{{ note }}</li>{% endfor %}</ul>{% endif %}
+              </details>
               {% endif %}
             </div>
             {% elif sub.ai_error and sub.ai_at >= sub.submitted_at %}
@@ -247,6 +321,9 @@
               <label>{{ 'משוב לסטודנט, כפי שה-AI כתב. אפשר לערוך' if from_ai else 'הערה לסטודנט' }}
                 <textarea name="feedback" rows="{{ 8 if from_ai else 3 }}" placeholder="רק הסטודנט רואה את ההערה">{{ sub.ai_student_feedback if from_ai else sub.feedback }}</textarea>
               </label>
+              {% if sub.partner_name %}
+              <label class="switch"><input type="checkbox" name="with_partner" value="1"{% if sub.same_as_partner %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span>אותו ציון ואותה הערה גם ל{{ sub.partner_name }}</label>
+              {% endif %}
               <div class="save-row">
                 <button class="btn btn-sm">{{ 'אשר ושלח לסטודנט' if from_ai else 'שמור' }}</button>
                 <span class="xsmall muted">{{ 'הסטודנט יראה את הציון והמשוב מיד.' if a.grades_published else 'הסטודנט יראה את הציון והמשוב כשתפרסם את הציונים.' }}</span>

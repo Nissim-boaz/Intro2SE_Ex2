@@ -3,186 +3,34 @@
 The AI only suggests: a grade, a reason for the lecturer and constructive feedback for the student. Nothing reaches
 the student until the lecturer approves and publishes. After all submissions are reviewed, one pass over the whole
 class adds a note to each student relative to the class (no names), and a local text-similarity check flags
-submissions that look copied, for the lecturer only.
+submissions that look copied, for the lecturer only. Work of a pair is reviewed once, and both partners get the result.
 
-The prompts are in Hebrew on purpose: the answers are shown to Hebrew-speaking users.
+What the AI is asked, and what is done with its answer, is in ai_review.py. This file runs it for a whole class.
 """
 from __future__ import annotations
 
-import json
 import logging
 import queue
 import sqlite3
 import threading
-from pathlib import Path
 import time
-from dataclasses import dataclass
 from typing import Callable
 
 from ..errors import NotFound, ValidationError
-from .assignments import Assignment, AssignmentService
+from .ai_review import ClassComparer, SubmissionReviewer, Work
+from .assignments import Assignment, AssignmentService, WhatWasRead, saved_as
+from .code_measures import sizes, unusual
 from .content import FileStore
-from .documents import Document, read_document, shingles, similarity
+from .documents import MAX_BLOBS, MAX_TOKENS, Document, read_document, shingles, similarity, together
 from .llm import LLMError, LLMProvider
 
 log = logging.getLogger(__name__)
 
 SIMILAR_AT = 0.5            # half of the 5-word runs in common: almost surely not by chance
 MIN_SHINGLES = 60           # a submission that is too short isn't checked for similarity
-MAX_SOLUTION_CHARS = 30_000
-
-
-@dataclass
-class Review:
-    """The AI's suggestion for one submission."""
-
-    grade: int
-    reason: str      # for the lecturer: why this grade
-    feedback: str    # for the student: constructive feedback
-    summary: str     # a short summary of what was submitted, for the class comparison
-    off_topic: bool
-    deductions: tuple = ()  # ((points, reason), ...): what points were taken off for, for the student
-
-
-class SubmissionReviewer:
-    """One submission -> a suggested grade, a reason and feedback."""
-
-    PROMPT = """אתה עוזר הוראה שבודק מטלה בקורס אוניברסיטאי. כתוב בעברית טבעית וברורה.
-
-המטלה: {title}
-ההנחיות שקיבלו הסטודנטים:
-{description}
-
-קובץ המטלה (השאלות עצמן, אם יש):
-{assignment_file}
-
-דגשים לבדיקה מהמרצה (אם יש, הם קובעים):
-{guidelines}
-
-פתרון לדוגמה מהמרצה (אם יש, השתמש בו כקנה מידה ולא כתשובה היחידה הנכונה):
-{solution}
-
-ההגשה של הסטודנט (קובץ {file_type}):
-{submission}
-{attached}
-החזר JSON בלבד במבנה:
-{{"grade": מספר שלם 0 עד 100,
-  "reason": "2 עד 4 משפטים למרצה: מה טוב, מה חסר, ולמה הציון הזה",
-  "feedback": "משוב בונה לסטודנט, בגוף שני, 3 עד 6 משפטים: מה עשה טוב ומה כדאי לשפר בפעם הבאה. מכבד ולא מתנשא, בלי לציין את הציון",
-  "deductions": [{{"points": מספר הנקודות שירדו, "reason": "משפט קצר בגוף שני: על מה ירדו, למשל 'לא צירפת דיאגרמת רצף'"}}],
-  "summary": "שני משפטים שמתארים מה הסטודנט הגיש ואיזו גישה בחר",
-  "off_topic": true אם ההגשה לא קשורה בכלל למטלה, אחרת false}}
-
-ב-deductions פרט כל הורדה בנפרד, כך שסכום הנקודות יהיה 100 פחות הציון. בציון 100 החזר רשימה ריקה.
-אם המרצה נתן דגשים עם ניקוד, הורד לפיהם.
-אל תמציא דברים שלא מופיעים בהגשה. אם ההגשה ריקה או לא קריאה, תן ציון 0 והסבר.
-הגשה בכתב יד או סרוקה היא תקינה: קרא אותה בעיון ואל תוריד נקודות על כתב היד, על איכות הסריקה או על העיצוב.
-בדוק כל שאלה לגופה. פתרון נכון ומלא מקבל את מלוא הנקודות גם אם הוא קצר או כתוב בדרך אחרת מהפתרון לדוגמה."""
-
-    def __init__(self, provider: LLMProvider):
-        self.provider = provider
-
-    def review(self, assignment: Assignment, guidelines: str, solution: Document | None,
-               submission: Document, assignment_file: Document | None = None) -> Review:
-        """Build the prompt, ask the model, and check its answer.
-
-        The assignment's own file (the questions), the submission and the sample solution are each sent as the file
-        itself when possible (PDFs, images), so the model reads formulas and handwriting directly. The prompt lists
-        the attached files in order, so the model knows which is which. Only the file type is sent, not its name,
-        because names often hold student ID numbers.
-        """
-        attached = [(label, doc) for label, doc in (("קובץ המטלה", assignment_file), ("ההגשה של הסטודנט", submission),
-                                                    ("הפתרון לדוגמה", solution)) if doc and doc.attached]
-        prompt = self.PROMPT.format(
-            title=assignment.title,
-            description=assignment.description or "(אין הנחיות כתובות)",
-            assignment_file=self._part(assignment_file, "(אין)"),
-            guidelines=guidelines.strip() or "(אין)",
-            solution=self._part(solution, "(אין)", MAX_SOLUTION_CHARS),
-            file_type=Path(submission.name).suffix.lstrip(".").upper() or "ללא סיומת",
-            submission=self._part(submission, "(ריק)"),
-            attached=("\nהקבצים המצורפים לבקשה, לפי הסדר: " + ", ".join(label for label, _ in attached) + ".\n")
-            if attached else "",
-        )
-        files = [blob for _, doc in attached for blob in doc.blobs]
-        data = self.provider.generate_json(prompt, files=files) if files else self.provider.generate_json(prompt)
-        try:
-            grade = max(0, min(100, int(round(float(data.get("grade", 0))))))
-        except (TypeError, ValueError):
-            raise LLMError("ה-AI לא החזיר ציון תקין")
-        return Review(grade, str(data.get("reason", "")).strip(), str(data.get("feedback", "")).strip(),
-                      str(data.get("summary", "")).strip(), bool(data.get("off_topic")),
-                      tuple(fit_deductions(self._deductions(data.get("deductions"))[:10], 100 - grade)))
-
-    @staticmethod
-    def _part(doc: Document | None, empty: str, limit: int | None = None) -> str:
-        """What the prompt says about one document: points to the attached file, or gives its text."""
-        if doc is None:
-            return empty
-        if doc.attached:
-            return "(מצורף כקובץ. קרא אותו מהקובץ עצמו, כולל נוסחאות וכתב יד)"
-        return (doc.text[:limit] if limit else doc.text) or empty
-
-    @staticmethod
-    def _deductions(raw) -> list[tuple[float, str]]:
-        """(points, reason) for each well-formed deduction. Bad items are skipped."""
-        deductions = []
-        for d in raw or []:
-            try:
-                points, reason = abs(float(d.get("points", 0))), str(d.get("reason", "")).strip()
-            except (AttributeError, TypeError, ValueError):
-                continue
-            if points and reason:
-                deductions.append((round(points, 1), reason[:300]))
-        return deductions
-
-
-def fit_deductions(deductions: list[tuple[float, str]], target: int) -> list[tuple[float, str]]:
-    """Make the deductions add up to exactly 100 - grade, so what the student reads matches their grade.
-
-    The prompt asks the model for this, but it doesn't always do it (a grade of 30 came back with 90 points
-    of deductions). The grade wins: the points are scaled to the target and rounded to whole numbers, with the
-    leftover points going to the items rounded down the most. A grade of 100 has no deductions.
-    """
-    total = sum(points for points, _ in deductions)
-    if not deductions or abs(total - target) < 0.5:
-        return deductions
-    if target <= 0:
-        return []
-    scaled = [points * target / total for points, _ in deductions]
-    whole = [int(s) for s in scaled]
-    left = target - sum(whole)
-    for i in sorted(range(len(scaled)), key=lambda i: scaled[i] - whole[i], reverse=True)[:left]:
-        whole[i] += 1
-    return [(float(w), reason) for w, (_, reason) in zip(whole, deductions) if w > 0]
-
-
-class ClassComparer:
-    """One pass over the whole class: a short note for each student relative to the others, with no names
-    and without revealing other students' work.
-    """
-
-    PROMPT = """אלה תקצירים של כל ההגשות במטלה "{title}", כל אחת עם מזהה וציון מוצע.
-
-{items}
-
-לכל הגשה, כתוב לסטודנט משפט אחד או שניים בעברית שממקמים את העבודה ביחס לכיתה, רק אם יש משהו שבאמת בולט:
-למשל "בשונה מרוב הכיתה, לא צירפת דיאגרמת רצף" או "הפתרון שלך מקורי יותר מרוב ההגשות".
-אל תזכיר שמות, מזהים או עבודות של סטודנטים אחרים, ואל תזכיר ציונים. אם אין משהו בולט, החזר מחרוזת ריקה.
-
-החזר JSON בלבד: {{"notes": {{"מזהה": "הערה או מחרוזת ריקה"}}}}"""
-
-    def __init__(self, provider: LLMProvider):
-        self.provider = provider
-
-    def compare(self, title: str, items: list[tuple[str, str, int]]) -> dict[str, str]:
-        """items: (anonymous key, summary, grade). Returns {key: note} only for notes that aren't empty."""
-        if len(items) < 3:  # without a class there is nothing to compare to
-            return {}
-        lines = "\n".join(f"[{key}] ציון {grade}: {summary}" for key, summary, grade in items)
-        data = self.provider.generate_json(self.PROMPT.format(title=title, items=lines))
-        notes = data.get("notes") or {}
-        return {str(k): str(v).strip() for k, v in notes.items() if str(v).strip()}
+# the assignment's own file and the sample solution can take up to a quarter of the request each. The rest is for the submission
+GIVEN_TOKENS, GIVEN_BLOBS = MAX_TOKENS // 4, MAX_BLOBS // 4
+ALERT = "בהגשה כתוב משהו שפונה לבודק. הציון המוצע לא מתחשב בזה: "
 
 
 # ---------- the service ----------
@@ -214,24 +62,38 @@ class AIGradingService:
     # ----- running -----
     def to_review(self, assignment_id: int) -> list[int]:
         """Submissions of the course's students not yet reviewed by the AI, resubmitted after the review,
-        or whose review failed (Gemini busy, for example), so running the check again picks them up."""
+        or whose review failed (Gemini busy, for example), so running the check again picks them up.
+        Work of a pair is here once."""
         rows = self.db.execute(
-            "SELECT s.id FROM submissions s JOIN assignments a ON a.id = s.assignment_id "
+            "SELECT s.id, s.student_id, s.partner_id FROM submissions s JOIN assignments a ON a.id = s.assignment_id "
             "JOIN enrollments e ON e.user_id = s.student_id AND e.course_id = a.course_id AND e.role = 'student' "
-            "WHERE s.assignment_id = ? AND (s.ai_at = 0 OR s.ai_at < s.submitted_at "
+            "WHERE s.assignment_id = ? AND (s.ai_at < s.submitted_at "
             "OR (s.ai_grade IS NULL AND s.ai_error != '')) ORDER BY s.id",
             (assignment_id,))
-        return [r[0] for r in rows]
+        return [work[0]["id"] for work in self._works(rows)]
 
-    def request(self, assignment_id: int, redo: bool = False) -> int:
+    @staticmethod
+    def _works(rows) -> list[list[sqlite3.Row]]:
+        """The rows of submissions by work: one row for a student who submitted alone, two for a pair."""
+        works: dict[tuple, list] = {}
+        for r in rows:
+            student, partner = r["student_id"], r["partner_id"]
+            key = (partner, student) if (partner, student) in works else (student, partner)
+            works.setdefault(key, []).append(r)
+        return list(works.values())
+
+    def request(self, assignment_id: int, redo: bool = False, weak_only: bool = False) -> int:
         """Start a check in the background. Returns a job number: the result of a cancelled or replaced request is thrown away.
-        redo=True reviews again the submissions already reviewed.
+        redo=True reviews again the submissions already reviewed, and weak_only=True only the ones that the simplest
+        model reviewed. Until there is a new suggestion the earlier one stays: the time of its review is kept as a
+        negative number, which means that another review is needed.
         """
         a = self.assignments.get(assignment_id)
         if a.ai_status == "running":
             return a.ai_job
-        if redo:
-            self.db.execute("UPDATE submissions SET ai_at = 0 WHERE assignment_id = ?", (assignment_id,))
+        if redo or weak_only:
+            self.db.execute("UPDATE submissions SET ai_at = -abs(ai_at) WHERE assignment_id = ?"
+                            + (" AND ai_weak = 1" if weak_only else ""), (assignment_id,))
         total = len(self.to_review(assignment_id))
         if not total:
             raise ValidationError("אין הגשות חדשות לבדיקה")
@@ -244,6 +106,7 @@ class AIGradingService:
         """Stop a running check. The new job number makes the running thread stop at the next submission."""
         self.db.execute("UPDATE assignments SET ai_status = 'cancelled', ai_job = ai_job + 1 WHERE id = ? "
                         "AND ai_status = 'running'", (assignment_id,))
+        self.db.execute("UPDATE submissions SET ai_at = abs(ai_at) WHERE assignment_id = ?", (assignment_id,))
         self.db.commit()
 
     def pending_jobs(self) -> list[tuple[int, int]]:
@@ -269,15 +132,14 @@ class AIGradingService:
             a = self.assignments.get(assignment_id)
         except NotFound:
             return
-        solution = (read_document(self.files.path(a.ai_solution_path), a.ai_solution_name)
-                    if a.ai_solution_path else None)
-        questions = read_document(self.files.path(a.file_path), a.file_name) if a.file_path else None
+        questions, problem = self._given("קובץ המטלה", a.file_path, a.file_name)
+        solution, another = self._given("הפתרון לדוגמה", a.ai_solution_path, a.ai_solution_name)
         reviewer = SubmissionReviewer(provider)
         failures = 0
         for sid in self.to_review(assignment_id):
             if not self._current(assignment_id, job):
                 return  # cancelled, or a new check started
-            if not self._review_one(a, solution, reviewer, sid, questions):
+            if not self._review_one(a, reviewer, sid, questions, solution):
                 failures += 1
             self.db.execute("UPDATE assignments SET ai_done = ai_done + 1 WHERE id = ? AND ai_job = ?",
                             (assignment_id, job))
@@ -287,89 +149,136 @@ class AIGradingService:
         if not self._current(assignment_id, job):
             return
         self._compare_class(a, provider)
-        self._flag_similar(assignment_id)
-        self._finish(assignment_id, job, failures)
+        self._flag_submissions(assignment_id)
+        self._finish(assignment_id, job, failures, [p for p in (problem, another) if p])
 
-    def _review_one(self, a: Assignment, solution: Document | None, reviewer: "SubmissionReviewer", sid: int,
-                    questions: Document | None = None) -> bool:
-        """Review one submission and save the AI's suggestion, or the error. Returns False if it failed."""
+    def _given(self, title: str, path: str, name: str) -> tuple[Document | None, str]:
+        """A file that the lecturer gave: the questions, or the sample solution. None if there isn't one, or if it can't be
+        read. Then, or when it is too long, there are also words to tell the lecturer."""
+        if not path:
+            return None, ""
+        doc = read_document(self.files.path(path), name, GIVEN_BLOBS, GIVEN_TOKENS)
+        if not doc.readable or any(b.mime == "application/pdf" and not b.pages for b in doc.blobs):
+            return None, f"{title} לא נקרא: {doc.error or 'הקובץ פגום'}"  # sent anyway, it could fail every request
+        return doc, f"ה-AI לא קרא את כל {title}" if doc.missed else ""
+
+    def _read(self, file_path: str, file_name: str, code_path: str, given: tuple[Document, ...] = ()) -> Document:
+        """All that was submitted, the file and the code from GitHub, as much as fits in one request with the given files."""
+        room = MAX_BLOBS - sum(len(b.data) for doc in given for b in doc.blobs)
+        budget = MAX_TOKENS - sum(doc.tokens for doc in given)
+        file = read_document(self.files.path(file_path), file_name, room, budget) if file_path else None
+        if not code_path:
+            return file or Document("", error="הקובץ לא נמצא")
+        if file:
+            room, budget = room - sum(len(b.data) for b in file.blobs), budget - file.tokens
+        code = read_document(self.files.path(code_path), "code.zip", room, budget)
+        code.name = "GitHub"
+        return together(file, code) if file else code
+
+    def _review_one(self, a: Assignment, reviewer: SubmissionReviewer, sid: int, questions: Document | None,
+                    solution: Document | None) -> bool:
+        """Review one submission and save the AI's suggestion, or the error. Returns False if it failed.
+        The suggestion for a pair is saved for both. If a second check fails, the earlier suggestion stays."""
         sub = self.assignments.get_submission(sid)
-        doc = read_document(self.files.path(sub.file_path), sub.file_name)
+        rows = self.assignments.pair_ids(sub)
+        doc = self._read(sub.file_path, sub.file_name, sub.code_path, tuple(d for d in (questions, solution) if d))
         try:
             if not doc.readable:
                 raise LLMError(doc.error or "לא הצלחתי לקרוא את הקובץ")
-            r = reviewer.review(a, a.ai_guidelines, solution, doc, questions)
-        except LLMError as err:
-            self.db.execute("UPDATE submissions SET ai_grade = NULL, ai_error = ?, ai_at = ? WHERE id = ?",
-                            (str(err)[:300], self.clock(), sid))
+            r = reviewer.review(a, a.ai_guidelines, solution, doc, questions, sub.repos, pair=len(rows) > 1)
+        except Exception as err:  # one submission that can't be checked doesn't stop the others
+            problem = str(err)[:300]
+            if not isinstance(err, LLMError):
+                problem = "משהו השתבש בבדיקה"
+                log.exception("submission %s wasn't checked", sid)
+            self.db.executemany(
+                "UPDATE submissions SET ai_error = ?, ai_grade = CASE WHEN abs(ai_at) >= submitted_at THEN ai_grade END, "
+                "ai_at = CASE WHEN ai_grade IS NOT NULL AND abs(ai_at) >= submitted_at THEN abs(ai_at) ELSE ? END WHERE id = ?",
+                [(problem, self.clock(), row) for row in rows])
             return False
-        self.db.execute(
-            "UPDATE submissions SET ai_grade = ?, ai_reason = ?, ai_feedback = ?, ai_summary = ?, "
-            "ai_off_topic = ?, ai_deductions = ?, ai_error = '', ai_at = ? WHERE id = ?",
-            (r.grade, r.reason, r.feedback, r.summary, int(r.off_topic),
-             json.dumps([{"points": p, "reason": t} for p, t in r.deductions], ensure_ascii=False),
-             self.clock(), sid))
+        read = WhatWasRead(doc.files, tuple(n.short() for n in doc.missed), tuple(n.short() for n in doc.skipped), sizes(doc))
+        self.db.executemany(
+            "UPDATE submissions SET ai_grade = ?, ai_reason = ?, ai_feedback = ?, ai_summary = ?, ai_off_topic = ?, "
+            "ai_deductions = ?, ai_checks = ?, ai_read = ?, ai_alert = ?, ai_weak = ?, ai_error = '', ai_at = ? WHERE id = ?",
+            [(r.grade, r.reason, r.feedback, r.summary, int(r.off_topic), saved_as(r.deductions), saved_as(r.checks),
+              saved_as([read]), r.alert, int(r.weak), self.clock(), row) for row in rows])
         return True
 
-    def _finish(self, assignment_id: int, job: int, failures: int) -> None:
-        """Mark the check as done (with how many failed), or as failed if no submission got a suggestion."""
+    def _finish(self, assignment_id: int, job: int, failures: int, problems: list[str]) -> None:
+        """Mark the check as done (with what went wrong on the way), or as failed if no submission got a suggestion."""
         reviewed = self.db.execute("SELECT COUNT(*) FROM submissions WHERE assignment_id = ? AND ai_grade IS NOT NULL",
                                    (assignment_id,)).fetchone()[0]
         if failures and not reviewed:
             status, error = "failed", "ה-AI לא הצליח לבדוק אף הגשה. נסה שוב בעוד כמה דקות"
         else:
-            status, error = "done", f"{failures} הגשות לא נבדקו" if failures else ""
+            if failures:
+                problems = ["הגשה אחת לא נבדקה" if failures == 1 else f"{failures} הגשות לא נבדקו", *problems]
+            status, error = "done", ". ".join(problems)
         self.db.execute("UPDATE assignments SET ai_status = ?, ai_error = ? WHERE id = ? AND ai_job = ?",
                         (status, error, assignment_id, job))
         self.db.commit()
 
     def _compare_class(self, a: Assignment, provider: LLMProvider) -> None:
-        """Add the class-comparison note to each reviewed submission. If it fails, the suggestions are kept without notes."""
-        rows = self.db.execute("SELECT id, ai_summary, ai_grade FROM submissions WHERE assignment_id = ? "
-                               "AND ai_grade IS NOT NULL AND ai_summary != ''", (a.id,)).fetchall()
-        keys = {f"h{i + 1}": r[0] for i, r in enumerate(rows)}  # anonymous keys, no ids from the DB
+        """Add the class-comparison note to each reviewed submission: from the summaries, and from the sizes that were
+        measured (a README much shorter than usual). If it fails, the suggestions are kept without notes."""
+        works = self._works(self.db.execute(
+            "SELECT id, student_id, partner_id, ai_summary, ai_grade FROM submissions WHERE assignment_id = ? "
+            "AND ai_grade IS NOT NULL AND ai_summary != ''", (a.id,)))
+        keys = {f"h{i + 1}": work for i, work in enumerate(works)}  # anonymous keys, no ids from the DB
+        measured = unusual([self.assignments.get_submission(work[0]["id"]).ai_read.sizes for work in works])
         try:
-            notes = ClassComparer(provider).compare(a.title, [(k, r[1], r[2]) for k, r in zip(keys, rows)])
+            notes = ClassComparer(provider).compare(a, [
+                Work(key, work[0]["ai_summary"], work[0]["ai_grade"], tuple(found), pair=len(work) > 1)
+                for (key, work), found in zip(keys.items(), measured)])
         except LLMError as err:
             log.warning("class comparison failed: %s", err)
             return
-        for key, sid in keys.items():
-            self.db.execute("UPDATE submissions SET ai_class_note = ? WHERE id = ?", (notes.get(key, ""), sid))
+        self.db.executemany("UPDATE submissions SET ai_class_note = ? WHERE id = ?",
+                            [(notes.get(key, ""), row["id"]) for key, work in keys.items() for row in work])
 
-    def _flag_similar(self, assignment_id: int) -> None:
-        """Text similarity between every pair of submissions, with no AI. Runs that also appear in the instructions
-        or the solution don't count. Off-topic submissions are flagged too.
-        """
-        a = self.assignments.get(assignment_id)
-        common = shingles(a.description)
-        if a.ai_solution_path:
-            common |= shingles(read_document(self.files.path(a.ai_solution_path), a.ai_solution_name).text)
-        subs = self.db.execute(
-            "SELECT s.id, s.file_path, s.file_name, s.ai_off_topic, u.name FROM submissions s "
-            "JOIN users u ON u.id = s.student_id WHERE s.assignment_id = ?", (assignment_id,)).fetchall()
-        prints = self._fingerprints(subs, common)
-        flags: dict[int, list[str]] = {s["id"]: [] for s in subs}
-        names = {s["id"]: s["name"] for s in subs}
-        ids = list(prints)
-        for i, x in enumerate(ids):
-            for y in ids[i + 1:]:
-                score = similarity(prints[x], prints[y])
-                if score >= SIMILAR_AT:
-                    flags[x].append(f"דומה מאוד להגשה של {names[y]} ({round(score * 100)}%)")
-                    flags[y].append(f"דומה מאוד להגשה של {names[x]} ({round(score * 100)}%)")
-        for s in subs:
-            notes = flags[s["id"]] + (["נראה שההגשה לא קשורה למטלה"] if s["ai_off_topic"] else [])
-            self.db.execute("UPDATE submissions SET ai_flag = ? WHERE id = ?", ("\n".join(notes), s["id"]))
+    def _flag_submissions(self, assignment_id: int) -> None:
+        """What the lecturer should look at: a submission that talks to the checker, one that looks copied, and one that
+        isn't about the assignment. Copying is found by comparing the texts of every two submissions, with no AI."""
+        works = self._works(self.db.execute(
+            "SELECT s.id, s.student_id, s.partner_id, s.file_path, s.file_name, s.code_path, s.ai_off_topic, s.ai_alert, "
+            "u.name FROM submissions s JOIN users u ON u.id = s.student_id WHERE s.assignment_id = ? ORDER BY s.id",
+            (assignment_id,)))
+        names = [" ו".join(row["name"] for row in work) for work in works]
+        notes = []
+        for work in works:
+            alert, off_topic = work[0]["ai_alert"], work[0]["ai_off_topic"]
+            notes.append([ALERT + alert.replace("\n", ", ")] if alert else [])
+            notes[-1] += ["נראה שההגשה לא קשורה למטלה"] if off_topic else []
+        prints = self._fingerprints(works, self._given_text(assignment_id))
+        for i, x in prints.items():
+            for j, y in prints.items():
+                if i < j and (score := similarity(x, y)) >= SIMILAR_AT:
+                    notes[i].append(f"דומה מאוד להגשה של {names[j]} ({round(score * 100)}%)")
+                    notes[j].append(f"דומה מאוד להגשה של {names[i]} ({round(score * 100)}%)")
+        self.db.executemany("UPDATE submissions SET ai_flag = ? WHERE id = ?",
+                            [("\n".join(flags), row["id"]) for flags, work in zip(notes, works) for row in work])
         self.db.commit()
 
-    def _fingerprints(self, subs, common: set) -> dict[int, set]:
-        """Each submission's 5-word runs, minus the ones from the instructions or the solution.
+    def _given_text(self, assignment_id: int) -> set[int]:
+        """The 5-word runs that every student got: the instructions, the attached file (it may hold code to start from) and
+        the solutions. They don't count as copying."""
+        a = self.assignments.get(assignment_id)
+        common = shingles(a.description)
+        for path, name in ((a.file_path, a.file_name), (a.ai_solution_path, a.ai_solution_name),
+                           (a.solution_path, a.solution_name)):
+            if path:
+                common |= shingles(read_document(self.files.path(path), name).text)
+        return common
+
+    def _fingerprints(self, works, common: set[int]) -> dict[int, set[int]]:
+        """The 5-word runs of each work, minus the ones that everybody got.
         Submissions with fewer than MIN_SHINGLES runs are left out (too short to compare)."""
         prints = {}
-        for s in subs:
-            grams = shingles(read_document(self.files.path(s["file_path"]), s["file_name"]).text) - common
+        for i, work in enumerate(works):
+            sub = work[0]
+            grams = shingles(self._read(sub["file_path"], sub["file_name"], sub["code_path"]).text) - common
             if len(grams) >= MIN_SHINGLES:
-                prints[s["id"]] = grams
+                prints[i] = grams
         return prints
 
     # ----- approving -----
@@ -390,7 +299,7 @@ class AIGradingService:
         """Approve the suggestions for all submissions that don't have a grade yet. A grade the lecturer already gave doesn't change."""
         ids = [r[0] for r in self.db.execute(
             "SELECT id FROM submissions WHERE assignment_id = ? AND grade IS NULL AND ai_grade IS NOT NULL "
-            "AND ai_at >= submitted_at", (assignment_id,))]
+            "AND abs(ai_at) >= submitted_at", (assignment_id,))]
         for sid in ids:
             self.approve(sid)
         return len(ids)
@@ -399,6 +308,10 @@ class AIGradingService:
 # ---------- background thread ----------
 class AIGradingRunner:
     """A thread separate from the recordings one, so grading doesn't wait for a 90-minute transcription."""
+
+    # Nobody waits in front of the screen, and the simplest model grades much worse, so it is worth waiting for a good one.
+    # A big project also takes a model a few minutes to read
+    PATIENT = {"timeout_seconds": 300, "patience_seconds": 120}
 
     def __init__(self, db_path: str, files: FileStore, provider_factory, delay: float = 4.0):
         self.db_path = db_path
@@ -434,7 +347,7 @@ class AIGradingRunner:
             try:
                 service = AIGradingService(conn, self.files)
                 try:
-                    provider = self.provider_factory()
+                    provider = self.provider_factory(**self.PATIENT)
                 except LLMError as err:
                     conn.execute("UPDATE assignments SET ai_status = 'failed', ai_error = ? WHERE id = ? AND ai_job = ?",
                                  (str(err), assignment_id, job))
@@ -462,7 +375,7 @@ def start_grading_runner(app) -> None:
     cfg = app.config
     runner = AIGradingRunner(
         cfg["DATABASE"], FileStore(cfg["UPLOAD_DIR"]),
-        lambda: GeminiProvider(cfg["GEMINI_API_KEY"], cfg["GEMINI_MODEL"], cfg["GEMINI_FALLBACK_MODELS"]),
+        lambda **options: GeminiProvider(cfg["GEMINI_API_KEY"], cfg["GEMINI_MODEL"], cfg["GEMINI_FALLBACK_MODELS"], **options),
         delay=float(cfg.get("AI_GRADING_DELAY", 4.0)),
     )
     runner.start()

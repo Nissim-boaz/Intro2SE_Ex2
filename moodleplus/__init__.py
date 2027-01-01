@@ -116,6 +116,11 @@ def date_he(value: str) -> str:
     return f"{dt.day} ב{HEBREW_MONTHS[dt.month - 1]} {dt.year}"
 
 
+def count_he(n: int, one: str, many: str) -> str:
+    """How many, in words that fit the number: 'הגשה אחת', '4 הגשות'."""
+    return one if n == 1 else f"{n} {many}"
+
+
 def _wants_json() -> bool:
     """True for API calls, which get errors as JSON instead of an HTML page."""
     return request.path.startswith("/api/") or request.is_json
@@ -131,6 +136,7 @@ def _register_filters(app: Flask) -> None:
 
     app.jinja_env.filters["clock"] = fmt_time
     app.jinja_env.filters["date_he"] = date_he
+    app.jinja_env.filters["count_he"] = count_he
     app.jinja_env.filters["when_he"] = when_he
     app.jinja_env.filters["left_he"] = left_he
     app.jinja_env.filters["grade"] = fmt_grade

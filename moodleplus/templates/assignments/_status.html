@@ -1,10 +1,10 @@
-{# One status pill, shared by the course tab and the assignment page. #}
+{# One status pill, shared by the course tab and the assignment page. Only what waits for someone, or is wrong, has a colour. #}
 {% macro student_status(a, sub, now, zero=False) -%}
   {% if zero and not sub %}<span class="pill pill-danger">ציון 0</span>
   {% elif sub and sub.appeal_status == 'pending' %}<span class="pill pill-warn">ערעור בבדיקה</span>
   {% elif sub and sub.grade_visible %}<span class="pill pill-{{ sub.grade|tone }}">ציון {{ sub.grade }}</span>
   {% elif sub and sub.late %}<span class="pill pill-warn">הוגש באיחור</span>
-  {% elif sub %}<span class="pill pill-ok">הוגש</span>
+  {% elif sub %}<span class="pill">הוגש</span>
   {% elif now > a.due_at %}<span class="pill pill-danger">לא הוגש</span>
   {% else %}<span class="pill {{ 'pill-warn' if a.due_at - now < 86400 else 'pill-brand' }}">{{ (a.due_at - now)|left_he }}</span>
   {% endif %}
@@ -14,5 +14,5 @@
   {% set c = counts.get(a.id, {'submitted': 0, 'ungraded': 0}) %}
   {% if c.appeals %}<span class="pill pill-danger">{{ c.appeals }} ערעורים</span>{% endif %}
   {% if c.ungraded %}<span class="pill pill-brand">{{ c.ungraded }} לבדיקה</span>{% endif %}
-  <span class="pill {{ 'pill-ok' if students and c.submitted == students else '' }}">{{ c.submitted }}/{{ students }} הגישו</span>
+  <span class="pill">{{ c.submitted }}/{{ students }} הגישו</span>
 {%- endmacro %}

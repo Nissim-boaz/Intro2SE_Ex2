@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import datetime
 
 import pytest
@@ -291,19 +292,50 @@ def test_filters_send_the_whole_list(app, client):
     conn.close()
 
 
+def labels(page):
+    """The small labels of a page, each with its colour ('' for a plain one)."""
+    found = re.findall(r'<(?:span|summary) class="(pill\b[^"]*)"[^>]*>(.*?)</(?:span|summary)>', page, flags=re.S)
+    return {" ".join(text.split()): " ".join(re.findall(r"pill-(ok|brand|warn|danger)", names)) for names, text in found}
+
+
+def test_only_what_waits_or_is_wrong_is_coloured(app, client):
+    conn, lect, s1, s2, course = _setup(app)
+    asg = AssignmentService(conn, FileStore(app.config["UPLOAD_DIR"]))
+    done, waits, late = (asg.create(course.id, t, "", due) for t, due in (("א", "2099-01-01T10:00"), ("ב", "2099-01-01T10:00"), ("ג", "2020-01-01T10:00")))
+    for st in (s1, s2):
+        asg.grade(asg.submit(done.id, st, "a.pdf", _file()).id, "90" if st is s1 else "40", "")
+    asg.set_grades_published(done.id, True)
+    asg.submit(waits.id, s1, "b.pdf", _file())
+    exams = ExamService(conn)
+    exams.set_published(exams.create(course.id, "בוחן", "quiz").id, True)
+    exams.create(course.id, "מבחן", "exam")
+
+    login(client, lect.id)
+    page = client.get(f"/courses/{course.id}").get_data(as_text=True)
+    seen = labels(page)
+    assert (seen["2/2 הגישו"], seen["פורסם"]) == ("", "")  # all is well: nothing to look at
+    assert (seen["1 לבדיקה"], seen["לא פורסם"]) == ("brand", "warn")
+    assert labels(client.get(f"/assignments/{done.id}").get_data(as_text=True))["ציון 40"] == "danger"
+
+    login(client, s1.id)
+    seen = labels(client.get(f"/courses/{course.id}").get_data(as_text=True))
+    assert (seen["הוגש"], seen["ציון 90"]) == ("", "") and seen["לא הוגש"] == "danger"
+    conn.close()
+
+
 def test_failing_grades_are_red_and_grades_share_the_assignments_tab(app, client):
     from moodleplus.services.gradebook import tone
 
-    assert [tone(g) for g in (59.9, 60, 100, 0)] == ["danger", "ok", "ok", "danger"]
+    assert [tone(g) for g in (59.9, 60, 100, 0)] == ["danger", "plain", "plain", "danger"]
     conn, lect, s1, s2, course = _setup(app)
     login(client, lect.id)
     client.post(f"/courses/{course.id}/exams", data={"title": "בוחן", "kind": "quiz", "weight": "10"})
     client.post("/exams/1/grades", data={f"g_{s1.id}": "59", f"o_{s1.id}": "", f"g_{s2.id}": "60", f"o_{s2.id}": ""})
     client.post("/exams/1/publish", data={"published": "1"})
-    for st, mark, kind in ((s1, 59, "danger"), (s2, 60, "ok")):
+    for st, mark, colour in ((s1, 59, "danger"), (s2, 60, "")):
         login(client, st.id)
         page = client.get(f"/courses/{course.id}").get_data(as_text=True)
-        assert f'pill-{kind}">ציון {mark}<' in page and f"tone-{kind}" in page
+        assert labels(page)[f"ציון {mark}"] == colour and ("tone-danger" in page) == bool(colour)
         assert 'data-tab="grades"' not in page and "מטלות וציונים" in page
         assert page.count("data-tab=") + 1 == 5  # four sections and the chat
     conn.close()

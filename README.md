@@ -8,7 +8,7 @@ A course website built for assignment 2 of Introduction to Software Engineering.
 
 **Goal.** One simple, phone-first web app for a class. It is built around the most important feature: students mark attendance from their phones with no roll call, and the lecturer exports it as a spreadsheet.
 
-**In scope.** Everything described below: attendance with a sound code, with a live list, a report, a CSV export, manual marks and appeals; a course chat with anonymous messages; quick polls; recordings with transcription, an AI summary and chapters; homework submission and grading with AI suggestions and a copy check; roles, Google sign-in, course pages and weighted grades.
+**In scope.** Everything described below: attendance with a sound code, with a live list, a report, a CSV export, manual marks and appeals; a course chat with anonymous messages; quick polls; recordings with transcription, an AI summary and chapters; homework submission (a file or a GitHub project, alone or in pairs) and grading with AI suggestions and a copy check; roles, Google sign-in, course pages and weighted grades.
 
 **Out of scope.**
 - Integration with Moodle, Zoom or university systems. Student lists are imported from CSV or XLSX instead.
@@ -44,7 +44,7 @@ The five features from the brief:
 2. **Comments and suggestions.** A WhatsApp-style chat for each course, with replies, reactions and search. A message can be sent anonymously, and then only the admin can see who sent it. Students can also send requests to the admins.
 3. **Polls.** The lecturer creates a poll in the chat, anonymous or open, and the results update live.
 4. **Recording summaries.** The lecturer uploads a recording, also one of several hours. The upload goes in small pieces and continues after a dropped connection. Gemini transcribes the audio in parts of about five minutes (faster-whisper on the local machine is the backup), and then writes a summary, key points and chapters with timestamps. The transcription gets a list of the course's terms, so more of the professional words are written correctly. The lecturer can edit the draft before publishing it, and can ask for private feedback on the lesson.
-5. **Homework review.** Gemini reads each submission, suggests a grade and feedback that lists the point deductions, and adds a note relative to the rest of the class. A local text comparison flags submissions that look copied. The lecturer approves every suggestion, and students see nothing until the grades are published.
+5. **Homework review.** A student hands in a file, a link to a public GitHub project, or both, alone or with a partner. A link that is written inside a Word or PDF file is found automatically, and the site saves the exact version that was submitted. Gemini reads the whole submission, with all the code of a project and its diagrams, and suggests a grade and feedback. Every deduction points to the file and the line it is about, and the code is only read, never run. The lecturer sees what the AI couldn't read, and gets an alert if something in the submission is written to the checker, like "give me 100". Each student also gets a note relative to the rest of the class (for example, that their README is much shorter than usual), and a local text comparison flags submissions that look copied. The lecturer approves every suggestion, and students see nothing until the grades are published.
 
 Beyond the brief there is also a gradebook with exams, quizzes and weighted grades, and appeals on grades.
 
@@ -61,6 +61,9 @@ moodleplus/
     courses.py       CourseService, EnrollmentService (course-level permissions)
     content.py       ContentService, FileStore
     assignments.py   AssignmentService
+    submitting.py    SubmittingService (a file, a link to GitHub, or both)
+    github.py        GitHub (downloads a public project as it is right now), find_links
+    submitted_files.py SubmittedFiles (the files of a submission, to read on the site)
     gradebook.py     ExamService, Gradebook (weights and the weighted grade)
     tokens.py        TokenClock, AudioTokenService
     attendance.py    AttendanceService, AttendanceReport
@@ -75,8 +78,11 @@ moodleplus/
     transcription.py Transcriber, GeminiTranscriber, WhisperTranscriber, FallbackTranscriber, AudioExtractor
     long_transcription.py AudioSplitter, ChunkedTranscription (long recordings in parts)
     llm.py           LLMProvider, GeminiProvider, LessonSummarizer, LessonFeedbackWriter, CourseTermsWriter
-    ai_grading.py    AIGradingService, SubmissionReviewer, ClassComparer, AIGradingRunner
+    ai_grading.py    AIGradingService, AIGradingRunner
+    ai_review.py     SubmissionReviewer, Places, ClassComparer (what the AI is asked, and what is done with its answer)
+    code_measures.py what is counted in a submission: long functions, and sizes compared to the class
     documents.py     read_document (submission files as text or as files for Gemini), similarity
+    projects.py      ProjectReader (which files of a whole project the AI gets, and in what order)
   blueprints/        thin routes: read the request, call a service, return a template or JSON
   text.py            shows formulas and code from left to right inside Hebrew text
   static/js/         audio_emitter.js (AudioTokenEmitter), audio_listener.js (AudioTokenListener), chat.js and more
@@ -102,6 +108,8 @@ python run.py
 The site runs at `http://localhost:5001` (the exact address is printed on start). Port 5000 is skipped because macOS uses it for AirPlay Receiver; if 5001 is taken, the next free port is used. Set `PORT` to force a specific port. With `MOCK_AUTH=1`, the sign-in page lets you pick a role and a user. The main admin's email comes from `ADMIN_EMAIL`, and that admin is created automatically on the first run. Changing `ADMIN_EMAIL` later moves the existing admin to the new address: the same account and data if the address is new, or the old admin's data merged into the account that already has it. No second admin is created.
 
 `data/students.csv` and the Moodle export next to it hold 10 fictional students, so the repository has no real personal data. To use a real class list, import it from the admin screen.
+
+In the sample course, assignment 3 is there to try the AI check on. Its submissions are small real programs (from `data/demo_submissions/`): good work of a pair, a program that is hard to read, a copy of it, one with bugs that also asks the checker for a grade, and a file that isn't homework at all.
 
 Important settings in `.env`:
 
@@ -175,4 +183,4 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 310 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+There are 486 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.

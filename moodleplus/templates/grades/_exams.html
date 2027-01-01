@@ -19,7 +19,7 @@
       </span>
       <span class="asg-status">
         {% if c.appeals %}<span class="pill pill-danger">{{ c.appeals }} ערעורים</span>{% endif %}
-        <span class="pill {{ 'pill-ok' if e.published else 'pill-warn' }}">{{ 'פורסם' if e.published else 'לא פורסם' }}</span>
+        <span class="pill{{ '' if e.published else ' pill-warn' }}">{{ 'פורסם' if e.published else 'לא פורסם' }}</span>
         <span class="pill">{{ c.graded }}/{{ student_count }} ציונים</span>
       </span>
     </a>
@@ -62,7 +62,7 @@
       <div class="appeal-head">
         <strong>הערעור שלך</strong>
         {% if x.appeal_status == 'pending' %}<span class="pill pill-warn">ממתין לתשובת המרצה</span>
-        {% elif x.appeal_status == 'accepted' %}<span class="pill pill-ok">התקבל, הציון עודכן מ-{{ x.original_grade|grade }}</span>
+        {% elif x.appeal_status == 'accepted' %}<span class="pill">התקבל, הציון עודכן מ-{{ x.original_grade|grade }}</span>
         {% else %}<span class="pill pill-danger">נדחה</span>{% endif %}
       </div>
       <p class="appeal-text" dir="auto">{{ x.appeal_text }}</p>

@@ -28,6 +28,8 @@ flowchart LR
 - As a **lecturer**, I want a quick poll on what I just taught.
 - As a **lecturer**, I want a summary and chapters for my lesson recording.
 - As a **lecturer**, I want suggested grades and feedback that I approve, and a warning about copied work.
+- As a **lecturer**, I want to see the exact line of code that each deduction is about.
+- As a **student**, I want to submit a GitHub link, alone or with my partner, and know which version was submitted.
 - As an **admin**, I want to import the class list and control who can sign in.
 
 ## UC-1 Check in to attendance (main)
@@ -80,8 +82,8 @@ The happy case is the main flow above: the student is in the room, the phone hea
 
 ## UC-5 Submit homework and appeal the grade
 - **Actor:** student. **Before:** the assignment is published.
-- **Main flow:** the student uploads one file. Until grades are published they can replace it. After the lecturer publishes, the student sees the grade and the feedback, and can appeal once with a reason.
-- **Other flows:** a submission after the due date is accepted and marked late; once the solution is published, submission closes.
+- **Main flow:** the student uploads a file, gives a link to a GitHub project, or both. If the file has a link to GitHub in it, the site finds it and saves the code as it is at that moment. In an assignment for pairs the student also chooses a partner, and the submission shows for both. Until grades are published they can replace it. After the lecturer publishes, the student sees the grade and the feedback, and can appeal once with a reason.
+- **Other flows:** a submission after the due date is accepted and marked late; once the solution is published, submission closes; a typed link that doesn't open is refused, and what was typed stays in the form; a link inside a file that doesn't open (a private project, for example) doesn't lose the file, and the student sees a note; the chosen partner already submitted something else, so the two are a pair only when both chose each other.
 
 ## UC-6 Watch a recording
 - **Actor:** student. **Before:** the lecturer published the recording.
@@ -94,9 +96,9 @@ The happy case is the main flow above: the student is in the room, the phone hea
 
 ## UC-11 Grade homework with AI
 - The lecturer can add grading notes and a reference solution, then starts the AI check.
-- For each submission the lecturer sees a suggested grade, a reason, feedback with deductions, a class note and a copy warning. They approve one or all.
+- For each submission the lecturer sees a suggested grade, a reason, feedback with deductions, a class note and a copy warning. Each deduction is a link to the line in the submitted code, with the note next to it. They approve one or all.
 - The lecturer publishes the grades to everyone at once. A student can appeal once.
-- **Other flows:** Gemini is busy, so the client retries and then moves to the backup model; a submission whose review failed is picked up by the next run.
+- **Other flows:** Gemini is busy, so the server waits for a good model for a while and then uses the simplest one, and the lecturer can have those submissions checked again; a submission whose review failed is picked up by the next run; a project is too big for one request, so the AI reads its main files, and the lecturer sees which files it didn't read; a submission asks the checker for a good grade, so the lecturer gets an alert; the reference solution can't be read, so the check goes on without it and says so.
 
 ## UC-12 Manage users, courses and sign-ups
 - **Actor:** admin.

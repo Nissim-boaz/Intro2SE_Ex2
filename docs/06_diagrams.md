@@ -207,8 +207,8 @@ classDiagram
 classDiagram
   class AssignmentService {
     +create(course_id, title, description, due) Assignment
-    +submit(assignment_id, student, file_name, upload) Submission
-    +grade(submission_id, grade, feedback) Submission
+    +submit(assignment_id, student, file_name, upload, code, partner_id) Submission
+    +grade(submission_id, grade, feedback, with_partner) Submission
     +set_grades_published(assignment_id, published)
     +appeal(submission_id, student, text) Submission
     +resolve_appeal(submission_id, accept, reply, new_grade) Submission
@@ -221,15 +221,38 @@ classDiagram
     +weight
     +grades_published
     +solution_published
+    +allow_pairs
   }
   class Submission {
     +id
     +student_id
+    +partner_id
     +file_name
+    +repos
     +submitted_at
     +grade
     +appeal_status
     +ai_grade
+    +ai_deductions
+    +ai_checks
+  }
+  class Deduction {
+    +points
+    +reason
+    +file
+    +line
+    +page
+  }
+  class Check {
+    +what
+    +found
+    +missing
+  }
+  class SubmittingService {
+    +submit(assignment_id, student, file_name, upload, link, partner_id) tuple
+  }
+  class GitHub {
+    +fetch(link) Snapshot
   }
   class ExamService {
     +create(course_id, title, kind, held_on, weight) Exam
@@ -246,7 +269,7 @@ classDiagram
   }
   class AIGradingService {
     +save_settings(assignment_id, guidelines, file_name, upload)
-    +request(assignment_id, redo) int
+    +request(assignment_id, redo, weak_only) int
     +cancel(assignment_id)
     +run(assignment_id, job, provider)
     +approve(submission_id)
@@ -259,24 +282,44 @@ classDiagram
   class SubmissionReviewer {
     +review(assignment, guidelines, solution, submission) Review
   }
+  class Places {
+    +of(file, quote, page) Place
+    +find(quote, file, page) Place
+  }
+  class Document {
+    +parts
+    +blobs
+    +links
+    +missed
+  }
+  class ProjectReader {
+    +read() Document
+  }
   class ClassComparer {
-    +compare(title, items) dict
+    +compare(assignment, works) dict
   }
   class LLMProvider {
     <<abstract>>
-    +generate_json(prompt) dict
+    +generate_json(prompt, files) dict
   }
   Assignment "1" o-- "*" Submission
+  Submission "1" *-- "*" Deduction
+  Submission "1" *-- "*" Check
   AssignmentService ..> Assignment
   AssignmentService ..> Submission
+  SubmittingService --> AssignmentService
+  SubmittingService --> GitHub
   AIGradingService --> AssignmentService
   AIGradingService ..> SubmissionReviewer : one per run
   AIGradingService ..> ClassComparer : once per run
+  AIGradingService ..> Document : reads each submission
+  ProjectReader ..> Document
+  SubmissionReviewer ..> Places : checks every quote
   SubmissionReviewer --> LLMProvider
   ClassComparer --> LLMProvider
   AIGradingRunner --> AIGradingService
 ```
-`Gradebook` reads the published assignment and exam grades straight from the database, so it doesn't depend on the other two services.
+`Gradebook` reads the published assignment and exam grades straight from the database, so it doesn't depend on the other two services. `ProjectReader` is used only when a submission is a whole project (a ZIP, or code from GitHub). A single file is read by the function `read_document`.
 
 ### Users and courses
 ```mermaid
@@ -412,6 +455,28 @@ sequenceDiagram
   S-->>L: students can see it
 ```
 
+### Submitting code from GitHub
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
+sequenceDiagram
+  actor St as Student
+  participant S as SubmittingService
+  participant H as GitHub
+  participant SV as AssignmentService
+  St->>S: submit(report.docx, partner)
+  S->>S: links_in_document(report.docx) finds the link
+  S->>H: fetch(link)
+  alt the project opens
+    H-->>S: the code as a ZIP, with the number of the version
+  else private, or a mistake in the link
+    H-->>S: an error
+    Note over S: the file is still submitted, and the student sees a note
+  end
+  S->>SV: submit(file, code, partner)
+  SV->>SV: save the files, and a submission for each of the two
+  SV-->>St: what was submitted, and which version
+```
+
 ### AI-assisted grading
 ```mermaid
 %%{init: {"themeVariables": {"fontSize": "13px"}}}%%
@@ -419,19 +484,24 @@ sequenceDiagram
   actor L as Lecturer
   participant A as AIGradingService
   participant R as AIGradingRunner
+  participant D as ProjectReader, read_document
   participant G as Gemini (SubmissionReviewer, ClassComparer)
   participant SV as AssignmentService
   actor St as Student
   L->>A: save_settings(notes, solution), request()
   A->>R: enqueue(assignment, job)
   R->>A: run(assignment, job, provider)
-  loop each new or changed submission
+  loop each new or changed submission (a pair once)
+    A->>D: read the file and the saved code
+    D-->>A: texts, pictures, and what wasn't read
+    A->>A: measure the longest functions, and how much there is of everything
     A->>G: review(submission)
-    G-->>A: grade, reason, feedback, deductions
+    G-->>A: requirements and where each is met, deductions with quotes, grade, feedback
+    A->>A: find each quote in the files (Places), look for text written to the checker
   end
-  A->>G: compare the whole class (no names)
+  A->>G: compare the whole class (summaries and unusual sizes, no names)
   G-->>A: a note for each submission
-  A->>A: local text comparison, copy flag for the lecturer
+  A->>A: local text comparison, flags for the lecturer
   L->>A: approve(submission) or approve_all()
   A->>SV: grade(submission, AI grade, feedback)
   L->>SV: set_grades_published(assignment, true)

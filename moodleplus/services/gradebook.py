@@ -52,8 +52,8 @@ def fmt_grade(value: float | None) -> str:
 
 
 def tone(grade: float) -> str:
-    """The colour of a grade: 'ok' (green) from 60 up, 'danger' (red) below."""
-    return "ok" if grade >= PASS_GRADE else "danger"
+    """The colour of a grade: 'danger' (red) below 60. A passing grade has no colour, so the red ones stand out."""
+    return "danger" if grade < PASS_GRADE else "plain"
 
 
 @dataclass(frozen=True)

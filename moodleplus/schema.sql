@@ -200,6 +200,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     file_path   TEXT NOT NULL DEFAULT '',   -- קובץ מצורף מהמרצה (לא חובה)
     file_name   TEXT NOT NULL DEFAULT '',
     grades_published INTEGER NOT NULL DEFAULT 0,  -- 0: המרצה בודק, והסטודנטים עוד לא רואים ציונים
+    allow_pairs      INTEGER NOT NULL DEFAULT 0,  -- מותר להגיש בזוגות
     weight           REAL NOT NULL DEFAULT 0,      -- אחוז מהציון הסופי בקורס
     -- פתרון לסטודנטים (לא חובה). מתפרסם רק אחרי המועד, והפרסום סוגר את ההגשה
     solution_path      TEXT NOT NULL DEFAULT '',
@@ -222,8 +223,14 @@ CREATE TABLE IF NOT EXISTS submissions (
     id            INTEGER PRIMARY KEY,
     assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
     student_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    file_path     TEXT NOT NULL,
+    file_path     TEXT NOT NULL,             -- ריק כשהוגש רק קישור
     file_name     TEXT NOT NULL,
+    -- קוד מ-GitHub: הקישור שהסטודנט כתב (ריק אם הוא נמצא בתוך המסמך), הגרסאות המדויקות שהורדו, וה-ZIP שלהן
+    link          TEXT NOT NULL DEFAULT '',
+    repos         TEXT NOT NULL DEFAULT '',  -- JSON: [{"name": "dana/shop", "commit": "...", ...}]
+    code_path     TEXT NOT NULL DEFAULT '',
+    -- השותף שהסטודנט בחר. ההגשה משותפת רק אם גם אצל השותף רשום הסטודנט הזה, ואז לשתי השורות אותם קבצים
+    partner_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
     submitted_at  REAL NOT NULL,
     grade         INTEGER CHECK (grade IS NULL OR grade BETWEEN 0 AND 100),
     feedback      TEXT NOT NULL DEFAULT '',  -- הערת המרצה. רק הסטודנט והמרצים רואים
@@ -238,13 +245,17 @@ CREATE TABLE IF NOT EXISTS submissions (
     ai_grade       INTEGER,
     ai_reason      TEXT NOT NULL DEFAULT '',  -- למרצה
     ai_feedback    TEXT NOT NULL DEFAULT '',  -- טיוטת משוב בונה לסטודנט
-    ai_deductions  TEXT NOT NULL DEFAULT '',  -- JSON: על מה ירדו נקודות, [{"points": 10, "reason": "..."}]
+    ai_deductions  TEXT NOT NULL DEFAULT '',  -- JSON: על מה ירדו נקודות ואיפה, [{"points": 10, "reason": "...", "file": "app.py", "line": 12}]
+    ai_checks      TEXT NOT NULL DEFAULT '',  -- JSON: מה נבדק לפי המטלה ואיפה זה נמצא, [{"what": "סעיף 1", "found": "app.py", "missing": ""}]
+    ai_read        TEXT NOT NULL DEFAULT '',  -- JSON: כמה קבצים נקראו ומה לא נקרא
+    ai_alert       TEXT NOT NULL DEFAULT '',  -- משפטים בהגשה שמנסים להשפיע על הבודק
+    ai_weak        INTEGER NOT NULL DEFAULT 0, -- 1: נבדק במודל הפשוט, כי הטובים היו עמוסים
     ai_class_note  TEXT NOT NULL DEFAULT '',  -- ההגשה ביחס לכיתה, בלי שמות
     ai_summary     TEXT NOT NULL DEFAULT '',
     ai_off_topic   INTEGER NOT NULL DEFAULT 0,
-    ai_flag        TEXT NOT NULL DEFAULT '',  -- למרצה בלבד: דמיון חשוד להגשה אחרת, או הגשה לא קשורה
+    ai_flag        TEXT NOT NULL DEFAULT '',  -- למרצה בלבד: פנייה לבודק, דמיון חשוד להגשה אחרת, או הגשה לא קשורה
     ai_error       TEXT NOT NULL DEFAULT '',
-    ai_at          REAL NOT NULL DEFAULT 0,
+    ai_at          REAL NOT NULL DEFAULT 0,   -- מתי נבדק. מספר שלילי: ביקשו לבדוק שוב, ועד אז ההצעה הקודמת נשארת
     UNIQUE (assignment_id, student_id)
 );
 

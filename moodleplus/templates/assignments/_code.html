@@ -1,0 +1,12 @@
+{# Code from GitHub: which exact version was submitted. The link always opens this version, also after later changes. #}
+{% macro versions(repos, now) -%}
+{% for repo in repos %}
+<span class="code-version">
+  <a class="file-chip" href="{{ repo.url }}" target="_blank" rel="noopener">
+    <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="m8.5 7-5 5 5 5m7-10 5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span><bdi>{{ repo.title }}</bdi> ב־GitHub</span>
+  </a>
+  <span class="xsmall muted">גרסה <bdi>{{ repo.commit[:7] }}</bdi>{% if repo.committed_at %} · {{ repo.committed_at|when_he(now) }}{% endif %}</span>
+</span>
+{% endfor %}
+{%- endmacro %}

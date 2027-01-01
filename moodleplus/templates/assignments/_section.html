@@ -33,13 +33,13 @@
     {% set past = now > a.due_at %}
     {% set weight = grades.weights.get(a.id) %}
     <li>
-      <a class="asg-row{% if past %} is-past{% endif %}" href="{{ url_for('assignments.show', assignment_id=a.id) }}">
+      <a class="asg-row" href="{{ url_for('assignments.show', assignment_id=a.id) }}">
         <span class="asg-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="22" height="22"><path d="M7 4.5H6A1.5 1.5 0 0 0 4.5 6v13.5A1.5 1.5 0 0 0 6 21h12a1.5 1.5 0 0 0 1.5-1.5V6A1.5 1.5 0 0 0 18 4.5h-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><rect x="8" y="3" width="8" height="3.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 13.2l2.4 2.4 4.6-4.9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </span>
         <span class="asg-text">
           <span class="asg-title">{{ a.title }}</span>
-          <span class="asg-due">עד {{ a.due_at|when_he(now) }}</span>
+          <span class="asg-due">{{ 'המועד היה' if past else 'להגשה עד' }} {{ a.due_at|when_he(now) }}</span>
           {% if weight %}<span class="asg-due">{{ weight|grade }}% מהציון</span>{% endif %}
         </span>
         <span class="asg-status">

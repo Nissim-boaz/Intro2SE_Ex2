@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_search.html" import search_field %}
+{% from "assignments/_code.html" import versions %}
+{% set back_url = url_for('assignments.show', assignment_id=a.id) ~ ('#sub-%d' % sub.id if can_manage else '#my-submission') %}{% set back_label = a.title %}
+{% block title %}{{ name or 'קבצים' }} · {{ a.title }}{% endblock %}
+{% block content %}
+<article class="stack">
+  <header class="asg-head">
+    <div>
+      <h1>הקבצים שהוגשו</h1>
+      <p class="muted">{{ student }}{% if sub.partner_name %} ו{{ sub.partner_name }}{% endif %} · {{ sub.submitted_at|when_he(now) }}</p>
+    </div>
+    <div class="row">
+      {% if sub.file_name %}<a class="btn btn-quiet btn-sm" href="{{ url_for('assignments.submission_file', submission_id=sub.id) }}">הקובץ שהוגש</a>{% endif %}
+      {% if sub.code_path %}<a class="btn btn-quiet btn-sm" href="{{ url_for('assignments.code_zip', submission_id=sub.id) }}">הורדת הקוד</a>{% endif %}
+    </div>
+  </header>
+  {% if sub.repos %}<div class="sub-file">{{ versions(sub.repos, now) }}</div>{% endif %}
+
+  <div class="code-page">
+    <details class="panel code-files fold" open>
+      <summary class="fold-head"><h2>קבצים <span class="muted" style="font-weight:500">{{ files|length }}</span></h2><span class="fold-chevron" aria-hidden="true"></span></summary>
+      {% if files|length > 12 %}{{ search_field('#files', 'חיפוש קובץ', empty='files-none') }}{% endif %}
+      <ul class="list-scroll" id="files">
+        {% for file in files %}
+        {% set folder, _, base = file.rpartition('/') %}
+        <li data-filter-item data-filter-text="{{ file }}">
+          <a href="{{ url_for('assignments.code', submission_id=sub.id, file=file) }}" dir="ltr"{% if file == name %} aria-current="true"{% endif %}>
+            {%- if folder %}<span class="muted">{{ folder }}/</span>{% endif %}{{ base }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      <p class="search-none" id="files-none" hidden>אין קובץ בשם הזה.</p>
+    </details>
+
+    <section class="panel code-panel" id="code">
+      {% if lines %}
+      <h2 dir="ltr">{{ name }}</h2>
+      {% if cut %}<p class="note-warn">הקובץ ארוך, ולכן מוצגת כאן רק ההתחלה שלו.</p>{% endif %}
+      <pre class="code-view" dir="ltr">{% for line in lines %}<span class="code-line{% if notes[loop.index] %} has-note{% endif %}" id="L{{ loop.index }}"><a href="#L{{ loop.index }}">{{ loop.index }}</a><code{% if is_prose %} dir="auto"{% endif %}>{{ line }}</code></span>{% for d in notes[loop.index] %}<span class="code-note" dir="rtl"><b dir="ltr">−{{ d.points|grade }}</b> {{ d.reason|formulas }}</span>{% endfor %}{% endfor %}</pre>
+      {% else %}
+      <p class="muted small">בחר קובץ מהרשימה.</p>
+      {% endif %}
+    </section>
+  </div>
+</article>
+{% endblock %}

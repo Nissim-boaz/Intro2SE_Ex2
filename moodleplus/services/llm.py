@@ -8,6 +8,7 @@ import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
+from .documents import Blob
 from .transcription import Segment
 
 log = logging.getLogger(__name__)
@@ -78,8 +79,8 @@ class GeminiProvider(LLMProvider):
         self.clock = clock or time.monotonic
         self.sleep = sleep or time.sleep
 
-    def generate_json(self, prompt: str, files: list[tuple[str, bytes]] | None = None) -> dict:
-        """files: files the model should see itself, as (mime, bytes). A scanned PDF or a diagram image, for example.
+    def generate_json(self, prompt: str, files: list[Blob] | None = None) -> dict:
+        """files: whole files that the model should see itself. A scanned PDF or a diagram image, for example.
 
             with patience: first wait for one of the good models (see _wait_for_a_good_model)
             order the models: the ones not marked busy first (main, then fallbacks), the busy ones last
@@ -91,9 +92,9 @@ class GeminiProvider(LLMProvider):
                     otherwise wait a little longer each time and try again
             all failed -> LLMError
         """
-        last_error = None
+        errors = {}  # the last one of each model
         order = self._order()
-        patience = min(self.patience_seconds, len(prompt) / self.CHARS_PER_SECOND)
+        patience = self.patience_seconds if files else min(self.patience_seconds, len(prompt) / self.CHARS_PER_SECOND)
         if patience:
             answer = self._wait_for_a_good_model(prompt, files, patience)
             if answer is not None:
@@ -105,36 +106,48 @@ class GeminiProvider(LLMProvider):
                 try:
                     return self._ask(model, prompt, files)
                 except Exception as err:
-                    last_error = err
+                    errors[model] = err
                     if self._overloaded(err) and not is_last:
                         break  # don't wait for a busy model while another one may answer now
                     if not self._retryable(err):
                         break  # a model that doesn't exist, for example: no point retrying, move to the next
                     if attempt + 1 < self.attempts:
                         self.sleep(self.backoff_seconds * (attempt + 1))
-        raise LLMError(f"Gemini לא ענה כרגע. נסה שוב בעוד כמה דקות ({last_error})")
+        log.warning("no model answered: %s", {model: str(err)[:300] for model, err in errors.items()})
+        raise LLMError(self._failure(list(errors.values())))
+
+    @classmethod
+    def _failure(cls, errors: list[Exception]) -> str:
+        """Why no model answered, in words for the user."""
+        soonest = min(cls._renewed_in(err) for err in errors)
+        if soonest > 3600:  # the quota for today is used up in all of them
+            return f"המכסה היומית של Gemini נגמרה. אפשר לנסות שוב בעוד {math.ceil(soonest / 3600)} שעות"
+        code = getattr(errors[-1], "code", None)  # a wrong key, for example, won't be fixed by waiting
+        return "Gemini לא ענה כרגע. נסה שוב בעוד כמה דקות" + (f" (שגיאה {code})" if code and code not in cls.RETRYABLE else "")
 
     def _wait_for_a_good_model(self, prompt: str, files, patience: float) -> dict | None:
-        """Go round all the models except the weakest until one of them answers. None when patience runs out."""
+        """Go round all the models except the weakest until one of them answers. None when patience runs out.
+        Each one is asked at least once, also when the first of them took all the time and didn't answer."""
         deadline = self.clock() + patience
         # a model that was overloaded a minute ago may be free now. One that is marked for longer has no quota left today
         no_quota = self.clock() + max(patience, self.BUSY_COOLDOWN_SECONDS)
         good = [m for m in self.models if m != self.weakest and self.busy_until.get(m, 0) <= no_quota]
         pause = self.FIRST_PAUSE_SECONDS
-        while good and self.clock() < deadline:
+        first_round = True
+        while good and (first_round or self.clock() < deadline):
             for model in [m for m in self._order() if m in good]:
+                if self.clock() >= deadline and not first_round:
+                    break
                 try:
                     return self._ask(model, prompt, files)
                 except Exception as err:
                     log.info("%s didn't answer: %s", model, str(err)[:200])
                     if not self._retryable(err) or self._renewed_in(err) > patience:
                         good.remove(model)  # waiting won't help: no such model, or its quota for today is used up
-                if self.clock() >= deadline:
-                    break
-            else:
-                if good:
-                    self.sleep(pause)
-                    pause = min(pause * 2, self.LONGEST_PAUSE_SECONDS)
+            first_round = False
+            if good and self.clock() < deadline:
+                self.sleep(pause)
+                pause = min(pause * 2, self.LONGEST_PAUSE_SECONDS)
         log.warning("no good model answered, using %s", self.weakest or self.models[-1])
         return None
 
@@ -175,16 +188,19 @@ class GeminiProvider(LLMProvider):
     def _timed_out(err: Exception) -> bool:
         return "timeout" in type(err).__name__.lower() or "timed out" in str(err).lower()
 
-    def _call(self, model: str, prompt: str, files: list[tuple[str, bytes]] | None = None) -> str:
+    def _call(self, model: str, prompt: str, files: list[Blob] | None = None) -> str:
         """One request to one model. Returns the answer's text."""
         from google import genai
         from google.genai import types
 
         client = genai.Client(api_key=self.api_key,
                               http_options=types.HttpOptions(timeout=self.timeout_seconds * 1000))
+        contents = [prompt]
+        for file in files or []:  # each one after a line that says what it is
+            contents += [f"{file.label}:", types.Part.from_bytes(data=file.data, mime_type=file.mime)]
         resp = client.models.generate_content(
             model=model,
-            contents=[prompt] + [types.Part.from_bytes(data=data, mime_type=mime) for mime, data in (files or [])],
+            contents=contents,
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.3),
         )
         return resp.text or ""
@@ -203,15 +219,18 @@ class GeminiProvider(LLMProvider):
 
 
 def parse_json(text: str) -> dict:
-    """Decode JSON even if the model wrapped it in ```json, or added text around the object."""
+    """Decode JSON even if the model wrapped it in ```json, added text around the object, or copied a line of code into it
+    and left the backslashes as they are."""
     cleaned = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.MULTILINE).strip()
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", cleaned, re.DOTALL)
-        if match:
-            return json.loads(match.group(0))
-        raise LLMError("התשובה מהמודל לא הייתה JSON תקין")
+    inner = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    for found in (cleaned, inner.group() if inner else ""):
+        escaped = re.sub(r'\\(["\\/bfnrt]|u[0-9a-fA-F]{4})?', lambda m: m.group() if m.group(1) else r"\\", found)
+        for attempt in (found, escaped):
+            try:
+                return json.loads(attempt, strict=False)
+            except json.JSONDecodeError:
+                continue
+    raise LLMError("התשובה מהמודל לא הייתה JSON תקין")
 
 
 @dataclass

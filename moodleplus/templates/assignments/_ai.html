@@ -2,15 +2,18 @@
 {% set ai_ready = roster|map(attribute=1)|select|selectattr('ai_ready')|list %}
 {% set ai_waiting = ai_ready|rejectattr('graded')|list|length %}
 {% set ai_flagged = roster|map(attribute=1)|select|selectattr('ai_flag')|list|length %}
+{% set ai_weak = ai_ready|selectattr('ai_weak')|list|length %}
+{% set ai_left = roster|map(attribute=1)|select|rejectattr('ai_ready')|list|length %}
 <details class="panel ai-panel fold" id="ai" data-fold="ai-grading"{% if a.ai_status == 'running' %} data-ai-running data-ai-status-url="{{ url_for('assignments.ai_status', assignment_id=a.id) }}"{% endif %} open>
   <summary class="fold-head">
     <h2><span class="ai-spark" aria-hidden="true">✦</span> בדיקה עם AI</h2>
     {% if a.ai_status == 'running' %}<span class="pill pill-brand"><span class="spinner" aria-hidden="true"></span>בודק</span>
-    {% elif ai_waiting %}<span class="pill pill-ai">{{ ai_waiting }} הצעות לאישור</span>{% endif %}
+    {% elif ai_waiting %}<span class="pill pill-brand">{{ ai_waiting|count_he('הצעה אחת לאישור', 'הצעות לאישור') }}</span>{% endif %}
     <span class="fold-chevron" aria-hidden="true"></span>
   </summary>
 
-  <p class="muted small">ה-AI מציע ציון, נימוק ומשוב בונה לכל הגשה, ומשווה בין כל ההגשות. שום דבר לא מגיע לסטודנטים עד שתאשר ותפרסם.</p>
+  <div class="fold-body ai-body">
+  <p class="muted small">ה-AI עובר על המטלה סעיף אחר סעיף, מציע ציון ומשוב לכל הגשה, ומשווה בין כל ההגשות. הוא קורא גם פרויקטים שלמים, מ־ZIP או מ־GitHub, ולא מריץ אותם. שום דבר לא מגיע לסטודנטים עד שתאשר ותפרסם.</p>
 
   <form method="post" action="{{ url_for('assignments.ai_settings', assignment_id=a.id) }}" enctype="multipart/form-data" class="stack ai-settings" data-live-submit>
     <label>דגשים לבדיקה (לא חובה)
@@ -31,7 +34,7 @@
       <div class="grow">
         <strong>בודק את ההגשות: <span data-ai-done>{{ a.ai_done }}</span> מתוך {{ a.ai_total }}</strong>
         <div class="level"><span data-ai-bar style="transform:scaleX({{ (a.ai_done / a.ai_total) if a.ai_total else 0 }})"></span></div>
-        <span class="xsmall muted">אפשר לסגור את העמוד. בגלל המגבלות של Gemini בחינם, זה לוקח בערך 5 שניות להגשה.</span>
+        <span class="xsmall muted">אפשר לסגור את העמוד. הבדיקה של קובץ קצר לוקחת פחות מדקה, ושל פרויקט גדול כמה דקות.</span>
       </div>
       <form method="post" action="{{ url_for('assignments.ai_cancel', assignment_id=a.id) }}" data-once>
         <button class="btn btn-quiet btn-sm">עצור</button>
@@ -40,21 +43,29 @@
       <div class="grow">
         {% if a.ai_status == 'failed' %}<strong class="ai-error">{{ a.ai_error or 'הבדיקה נכשלה' }}</strong>
         {% elif a.ai_status == 'cancelled' %}<strong>הבדיקה נעצרה.</strong> <span class="muted small">ההצעות שכבר נכתבו נשמרו.</span>
-        {% elif ai_ready %}<strong>ה-AI בדק {{ ai_ready|length }} הגשות.</strong>
-          <span class="muted small">{% if ai_flagged %}{{ ai_flagged }} מסומנות ב-⚠ לבדיקה שלך. {% endif %}{% if a.ai_error %}{{ a.ai_error }}.{% endif %}</span>
+        {% elif ai_ready %}<strong>ה-AI בדק {{ ai_ready|length|count_he('הגשה אחת', 'הגשות') }}.</strong>
+          <span class="muted small">{% if ai_flagged %}{{ ai_flagged|count_he('הגשה אחת מסומנת באזהרה אדומה. כדאי להסתכל עליה', 'הגשות מסומנות באזהרה אדומה. כדאי להסתכל עליהן') }} לפני שמאשרים. {% endif %}{% if ai_weak %}{{ ai_weak|count_he('הגשה אחת נבדקה', 'הגשות נבדקו') }} במודל פשוט יותר, כי הטובים היו עמוסים. {% endif %}{% if a.ai_error %}{{ a.ai_error }}.{% endif %}</span>
         {% else %}<strong>ה-AI עוד לא בדק את המטלה.</strong>
         {% endif %}
       </div>
       <div class="row">
         {% if ai_waiting %}
         <form method="post" action="{{ url_for('assignments.ai_approve_all', assignment_id=a.id) }}"
-              data-confirm="לאשר את ההצעות של ה-AI ל-{{ ai_waiting }} הגשות שעוד אין להן ציון? ציונים שכבר נתת לא ישתנו, והסטודנטים יראו אותם רק אחרי שתפרסם." data-confirm-ok="אשר הכל">
+              data-confirm="{{ 'לאשר את ההצעה של ה-AI להגשה אחת שעוד אין לה ציון?' if ai_waiting == 1 else 'לאשר את ההצעות של ה-AI ל-%d הגשות שעוד אין להן ציון?' % ai_waiting }} ציונים שכבר נתת לא ישתנו, והסטודנטים יראו אותם רק אחרי שתפרסם." data-confirm-ok="אשר הכל">
           <button class="btn btn-sm">אשר את כל ההצעות ({{ ai_waiting }})</button>
         </form>
         {% endif %}
+        {% if ai_left or not submitted %}
         <form method="post" action="{{ url_for('assignments.ai_run', assignment_id=a.id) }}" data-once>
-          <button class="btn btn-sm {{ 'btn-quiet' if ai_ready else '' }}" {% if not submitted %}disabled title="עוד אין הגשות"{% endif %}>{{ 'בדוק הגשות חדשות' if ai_ready else 'בדוק את כל ההגשות עם AI' }}</button>
+          <button class="btn btn-sm {{ 'btn-quiet' if ai_ready else '' }}" {% if not submitted %}disabled title="עוד אין הגשות"{% endif %}>{{ 'בדוק את ההגשות שעוד לא נבדקו' if ai_ready else 'בדוק את כל ההגשות עם AI' }}</button>
         </form>
+        {% endif %}
+        {% if ai_weak %}
+        <form method="post" action="{{ url_for('assignments.ai_run', assignment_id=a.id) }}" data-once>
+          <input type="hidden" name="weak" value="1">
+          <button class="btn btn-quiet btn-sm">בדוק שוב במודל טוב יותר ({{ ai_weak }})</button>
+        </form>
+        {% endif %}
         {% if ai_ready %}
         <form method="post" action="{{ url_for('assignments.ai_run', assignment_id=a.id) }}" data-once
               data-confirm="לבדוק מחדש את כל ההגשות? ההצעות הקודמות יוחלפו. ציונים שכבר נתת לא ישתנו." data-confirm-ok="בדוק מחדש">
@@ -64,5 +75,6 @@
         {% endif %}
       </div>
     {% endif %}
+  </div>
   </div>
 </details>

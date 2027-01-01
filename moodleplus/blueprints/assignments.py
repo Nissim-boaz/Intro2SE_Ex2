@@ -1,20 +1,29 @@
 """Assignments: publishing and editing (lecturer), submitting (student), and grading (lecturer)."""
 import time
+from collections import defaultdict
+from io import BytesIO
+from pathlib import PurePosixPath
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
 
 from ..db import get_db
-from ..errors import Forbidden
+from ..errors import Forbidden, NotFound, ServiceError
 from ..security import current_user, login_required
 from ..services.ai_grading import AIGradingService
 from ..services.assignments import AssignmentService
 from ..services.content import FileStore
 from ..services.courses import CourseService, EnrollmentService
+from ..services.submitted_files import SubmittedFiles, text_of
+from ..services.submitting import SubmittingService
+from ..services.users import UserService
 
 bp = Blueprint("assignments", __name__)
 
 # Files that are safe to open in the browser. Everything else downloads as a file
 INLINE = (".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp")
+# of one file, on the page that shows code
+MOST_LINES = 20_000
+MOST_TEXT = 1_000_000  # characters
 
 
 def _service() -> AssignmentService:
@@ -39,7 +48,7 @@ def create(course_id: int):
     form, upload = request.form, request.files.get("file")
     assignment = _service().create(
         course_id, form.get("title", ""), form.get("description", ""), form.get("due", ""),
-        upload.filename if upload else "", upload,
+        upload.filename if upload else "", upload, allow_pairs=form.get("allow_pairs") == "1",
     )
     flash("המטלה פורסמה לסטודנטים", "success")
     return _page(assignment.id)
@@ -64,6 +73,8 @@ def show(assignment_id: int):
         zeros=service.zeros(assignment_id) if can_manage else set(),
         my_zero=assignment_id in service.my_zeros(assignment.course_id, current_user().id),
         closed=service.closed_reason(assignment, current_user().id) if role == "student" else "",
+        partners=service.possible_partners(assignment, current_user().id) if role == "student" else [],
+        typed_link=request.args.get("link", ""), typed_partner=request.args.get("partner", type=int),  # after a mistake
         now=time.time(),
     )
 
@@ -78,6 +89,7 @@ def edit(assignment_id: int):
     service.update(
         assignment_id, form.get("title", ""), form.get("description", ""), form.get("due", ""),
         upload.filename if upload else "", upload, remove_file=form.get("remove_file") == "1",
+        allow_pairs=form.get("allow_pairs") == "1",
     )
     flash("המטלה עודכנה", "success")
     return _page(assignment_id)
@@ -110,19 +122,28 @@ def attachment(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/submit")
 @login_required
 def submit(assignment_id: int):
-    """A student submits (or resubmits) a file. A submission after the due date is marked late."""
+    """A student submits (or resubmits) a file, a link to GitHub, or both, alone or with a partner.
+    A submission after the due date is marked late."""
     service = _service()
-    assignment = service.get(assignment_id)
-    EnrollmentService(get_db()).require_student(assignment.course_id, current_user())
-    upload = request.files.get("file")
-    sub = service.submit(assignment_id, current_user(), upload.filename if upload else "", upload)
+    EnrollmentService(get_db()).require_student(service.get(assignment_id).course_id, current_user())
+    form, upload = request.form, request.files.get("file")
+    try:
+        sub, notes = SubmittingService(service, current_app.extensions.get("github")).submit(
+            assignment_id, current_user(), upload.filename if upload else "", upload, form.get("link", ""),
+            form.get("partner", type=int), remove_file=form.get("remove_file") == "1")
+    except ServiceError as err:  # back to the form with what was typed in it
+        flash(err.message, "error")
+        return redirect(url_for("assignments.show", assignment_id=assignment_id, link=form.get("link") or None,
+                                partner=form.get("partner") or None, _anchor="my-submission"))
     flash("ההגשה נשלחה באיחור. המרצה יראה מתי הגשת" if sub.late else "ההגשה התקבלה", "success")
-    return _page(assignment_id)
+    for note in notes:
+        flash(note, "note")  # shown on the page itself, and not for a few seconds like the others
+    return redirect(url_for("assignments.show", assignment_id=assignment_id) + "#my-submission")
 
 
 def _submission_for_viewer(submission_id: int):
     """The submission, if the viewer is the student who submitted it or a lecturer/admin of the course.
-    Another student can't see it.
+    Another student can't see it. (A partner has a row of their own, with the same files.)
     """
     service = _service()
     sub = service.get_submission(submission_id)
@@ -137,7 +158,51 @@ def _submission_for_viewer(submission_id: int):
 def submission_file(submission_id: int):
     """The submitted file."""
     service, sub = _submission_for_viewer(submission_id)
+    if not sub.file_path:
+        raise NotFound("בהגשה הזו יש רק קוד מ-GitHub")
     return _send(service, sub.file_path, sub.file_name)
+
+
+@bp.get("/submissions/<int:submission_id>/code")
+@login_required
+def code(submission_id: int):
+    """The files of a submission, to read on the site. ?file= picks one: a text is shown with line numbers (#L12 goes to a
+    line), a PDF or a picture opens in the browser, and any other file is downloaded."""
+    service, sub = _submission_for_viewer(submission_id)
+    files = SubmittedFiles(service.saved_files(sub))
+    asked = request.args.get("file")
+    name = asked or files.first
+    data = files.read(name)
+    text = text_of(name, data) if data is not None else None
+    if asked and data is None:
+        raise NotFound("הקובץ פגום או גדול מדי, ולכן הוא לא נפתח כאן. אפשר להוריד את כל ההגשה" if asked in files.names
+                       else "הקובץ לא נמצא בהגשה")
+    if asked and text is None:
+        return send_file(BytesIO(data), download_name=PurePosixPath(name).name, as_attachment=not name.lower().endswith(INLINE))
+    assignment = service.get(sub.assignment_id)
+    can_manage = EnrollmentService(get_db()).can_manage(assignment.course_id, current_user())
+    name = name if text is not None else ""  # nothing to show yet, only the list
+    lines = text[:MOST_TEXT].split("\n") if name else []
+    notes = defaultdict(list)  # line -> what the AI wrote about it. Only a suggestion, so students don't see it
+    for d in sub.ai_deductions if can_manage and sub.ai_ready else ():
+        if d.line and (d.file or name) == name:
+            notes[d.line].append(d)
+    return render_template(
+        "assignments/code.html", a=assignment, sub=sub, files=files.names, name=name, can_manage=can_manage, notes=notes,
+        lines=lines[:MOST_LINES], cut=len(text or "") > MOST_TEXT or len(lines) > MOST_LINES, is_prose=name.lower().endswith((".md", ".txt", ".rst")),
+        student=UserService(get_db()).get(sub.student_id).name, now=time.time())
+
+
+@bp.get("/submissions/<int:submission_id>/code.zip")
+@login_required
+def code_zip(submission_id: int):
+    """The code from GitHub, exactly as it was when it was submitted."""
+    service, sub = _submission_for_viewer(submission_id)
+    if not sub.code_path:
+        raise NotFound("בהגשה הזו אין קוד מ-GitHub")
+    repo = sub.repos[0]
+    return send_file(service.files.path(sub.code_path), as_attachment=True,
+                     download_name=f"{repo.name.split('/')[-1]}-{repo.commit[:7]}.zip")
 
 
 @bp.post("/assignments/<int:assignment_id>/publish-grades")
@@ -171,7 +236,8 @@ def resolve_appeal(submission_id: int):
     sub = service.get_submission(submission_id)
     EnrollmentService(get_db()).require_manager(service.get(sub.assignment_id).course_id, current_user())
     accept = request.form.get("decision") == "accept"
-    service.resolve_appeal(submission_id, accept, request.form.get("reply", ""), request.form.get("grade", ""))
+    service.resolve_appeal(submission_id, accept, request.form.get("reply", ""), request.form.get("grade", ""),
+                           with_partner=request.form.get("with_partner") == "1")
     flash("הערעור התקבל והציון עודכן" if accept else "הערעור נדחה", "success")
     return redirect(url_for("assignments.show", assignment_id=sub.assignment_id) + f"#sub-{submission_id}")
 
@@ -179,11 +245,12 @@ def resolve_appeal(submission_id: int):
 @bp.post("/submissions/<int:submission_id>/grade")
 @login_required
 def grade(submission_id: int):
-    """Save a grade and feedback for one submission."""
+    """Save a grade and feedback for one submission, or for both partners."""
     service = _service()
     sub = service.get_submission(submission_id)
     EnrollmentService(get_db()).require_manager(service.get(sub.assignment_id).course_id, current_user())
-    service.grade(submission_id, request.form.get("grade", ""), request.form.get("feedback", ""))
+    service.grade(submission_id, request.form.get("grade", ""), request.form.get("feedback", ""),
+                  with_partner=request.form.get("with_partner") == "1")
     flash("הציון נשמר", "success")
     return redirect(url_for("assignments.show", assignment_id=sub.assignment_id) + f"#sub-{submission_id}")
 
@@ -216,10 +283,11 @@ def ai_settings(assignment_id: int):
 @bp.post("/assignments/<int:assignment_id>/ai/run")
 @login_required
 def ai_run(assignment_id: int):
-    """Start the AI check of the submissions. redo=1 checks again the ones already checked."""
+    """Start the AI check of the submissions. redo=1 checks again the ones already checked, and weak=1 only the ones
+    that the simplest model checked."""
     service = _ai(assignment_id)
     already = service.assignments.get(assignment_id).ai_status == "running"
-    job = service.request(assignment_id, redo=request.form.get("redo") == "1")
+    job = service.request(assignment_id, redo=request.form.get("redo") == "1", weak_only=request.form.get("weak") == "1")
     runner = current_app.extensions.get("grading_runner")
     if runner and not already:  # a double click doesn't start a second check
         runner.enqueue(assignment_id, job)

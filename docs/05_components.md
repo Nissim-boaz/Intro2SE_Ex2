@@ -22,6 +22,7 @@ flowchart TB
   SV --> BG
   BG --> W["ffmpeg, and faster-whisper as a backup (local)"]
   BG --> G["Gemini API: transcription, summaries, grading"]
+  SV --> GH["GitHub: public projects, as a ZIP"]
   SV --> GA["Google ID token check"]
 ```
 
@@ -35,8 +36,10 @@ flowchart TB
 | Attendance code | Time windows on the server clock, the HMAC code, symbols; playing and decoding the sound | `services/tokens.py`, `static/js/audio_*.js` |
 | Chat and polls | Messages, hiding anonymous senders, reactions, read receipts, polls | `services/chat.py`, `polls.py` |
 | Recordings | Upload in pieces, audio extraction, transcription in parts, summary, lesson feedback, background runner | `services/recordings.py`, `recording_uploads.py`, `long_transcription.py`, `transcription.py`, `llm.py` |
-| Assignments and grades | Assignments, submissions, grades, appeals, exams, weighted grades | `services/assignments.py`, `gradebook.py` |
-| AI grading | Review of each submission, class comparison, copy check, background runner | `services/ai_grading.py`, `documents.py` |
+| Assignments and grades | Assignments, submissions (also of pairs), grades, appeals, exams, weighted grades | `services/assignments.py`, `gradebook.py` |
+| Submitting code | Finding GitHub links in a document, downloading a project, showing the submitted files with line numbers | `services/submitting.py`, `github.py`, `submitted_files.py` |
+| AI grading | Review of each submission by the requirements of the assignment, measuring the submitted code, class comparison, copy check, background runner | `services/ai_grading.py`, `ai_review.py`, `code_measures.py` |
+| Reading submissions | Text, Word, PowerPoint, PDF, pictures and notebooks; which files of a whole project the AI gets; a list of what wasn't read | `services/documents.py`, `projects.py` |
 | Requests | Requests from users to the admins | `services/requests.py` |
 | Front end | Templates, JavaScript and CSS; static files are cached and text is sent compressed; formulas inside Hebrew text are shown from left to right | `templates/`, `static/`, `web_speed.py`, `text.py` |
 | Signal test page | `/debug/audio`: level bars and the decoded code, to check the signal in a room | `blueprints/debug.py` |
@@ -46,6 +49,7 @@ flowchart TB
 - `AttendanceService` gets an `AudioTokenService` and a `TokenClock` in its constructor. `AttendanceReport` and `AttendanceAppealService` are built on top of `AttendanceService` instead of reading the tables again.
 - `ChatService` gets an optional `PollService` (`poll_reader`) to attach polls to messages, so the chat doesn't know how votes are counted.
 - `LessonSummarizer`, `LessonFeedbackWriter`, `CourseTermsWriter`, `SubmissionReviewer` and `ClassComparer` all get an `LLMProvider`. `BackgroundJobRunner` also gets a `Transcriber`.
+- `SubmittingService` finds the code (typed link or a link in the document) and hands it to `AssignmentService`, which knows nothing about GitHub. The AI grading reads what was saved, so it never goes to GitHub.
 - Files go through `FileStore`, so no service builds a path on disk by itself.
 
 ## Design decisions
@@ -60,4 +64,12 @@ flowchart TB
 | A summary waits a few minutes for a good AI model, and the feedback has its own thread | The small model always answers but makes real mistakes, and a new recording doesn't wait behind the feedback |
 | A long recording is cut at quiet moments into parts of about five minutes, and each finished part is saved | Memory doesn't grow with the length, several parts run at once, and a restart continues instead of starting over |
 | A large file is uploaded in pieces of 8 MB, and the size of the file on the disk says how much arrived | A dropped connection costs one piece at most, and there is no counter that could disagree with the file |
+| Code from GitHub is downloaded once, when it is submitted | The grade is for what was submitted. Changes made later don't count, and a deleted project can still be checked |
+| The AI quotes the line that a deduction is about, and the server looks for the quote in the file | A model often gets line numbers wrong. This way a number that people see is always real, and if the quote isn't there only the file is shown |
+| The AI first writes a list of the requirements and where each one is met, and only then the deductions and the grade | When we asked for a grade right away, it praised a real submission and missed what it didn't include. The list also shows the lecturer what the grade is based on |
+| The lengths of functions, and how much there is of everything, are counted by our own code and given to the AI | A model can't count, so it called code with a function of 178 lines easy to read |
+| A submission is compared to the class only after it was handed in, together with the feedback | Before the due date there is no class to compare to, and a student would make the README longer only to reach the average |
+| A submission is put between two random marks in the prompt, sentences written to the checker are also looked for by our own code, and the code is never run | A student can write anything in a submission. The grade shouldn't change because of it, and the server shouldn't be at risk |
+| The work of a pair is two submissions that point to each other and share the files | Each student has a grade, an appeal and a page of their own, and everything that was built for one student keeps working |
+| Files are read in order of importance until the request is full, and what is left out is written down | A free Gemini request holds about 250,000 tokens. A big project doesn't fit, and the lecturer has to know what the grade is based on |
 | Anonymity is applied on the server (`SenderMask`) | The sender's name never reaches the browser of someone who isn't allowed to see it |

@@ -43,6 +43,14 @@ class FakeTime:
         self.now += seconds
 
 
+class _NoAnswer(Exception):
+    """A model that kept us waiting this many seconds and said nothing."""
+
+    def __init__(self, seconds):
+        super().__init__("The read operation timed out")
+        self.seconds = seconds
+
+
 def _patient(script, patience=300, fallbacks=("second", "weak"), **options):
     """A provider with two good models and a weak one, and scripted answers: {model: [answer or error, ...]}."""
 
@@ -50,6 +58,8 @@ def _patient(script, patience=300, fallbacks=("second", "weak"), **options):
         def _call(self, model, prompt, files=None):
             self.calls.append(model)
             result = script[model].pop(0)
+            if isinstance(result, _NoAnswer):
+                time.sleep(result.seconds)
             if isinstance(result, Exception):
                 raise result
             return result
@@ -76,6 +86,13 @@ def test_the_weak_model_answers_when_patience_runs_out():
     assert p.time.now >= 1060
 
 
+def test_a_model_that_does_not_answer_does_not_take_the_turn_of_the_others():
+    p = _patient({"main": [_NoAnswer(300)], "second": ['{"by": "second"}'], "weak": []}, patience=120)
+    assert p.generate_json(LESSON_PROMPT) == {"by": "second"} and p.calls == ["main", "second"]
+    p = _patient({"main": [_NoAnswer(300)] * 9, "second": [_NoAnswer(300)] * 9, "weak": ['{"by": "weak"}']}, patience=120)
+    assert p.generate_json(LESSON_PROMPT) == {"by": "weak"} and p.calls == ["main", "second", "weak"]
+
+
 def test_no_waiting_for_a_model_that_does_not_exist():
     p = _patient({"main": [_ApiError(404)], "second": [_ApiError(404)], "weak": ['{"by": "weak"}']})
     assert p.generate_json(LESSON_PROMPT) == {"by": "weak"}
@@ -100,6 +117,18 @@ def test_a_model_whose_daily_quota_is_used_up_is_left_until_tomorrow():
     later.busy_until = busy
     later.time.now = p.time.now + 3600
     assert later.generate_json(LESSON_PROMPT) == {"by": "second"} and later.calls == ["second"]
+
+
+@pytest.mark.parametrize("errors, message", [
+    ([_ApiError(503), _QuotaError(50_000), _NoAnswer(5)], "Gemini לא ענה כרגע. נסה שוב בעוד כמה דקות"),
+    ([_QuotaError(50_000), _QuotaError(58_000), _QuotaError(51_000)], "המכסה היומית של Gemini נגמרה. אפשר לנסות שוב בעוד 14 שעות"),
+    ([_ApiError(400)] * 3, "Gemini לא ענה כרגע. נסה שוב בעוד כמה דקות (שגיאה 400)"),
+])
+def test_a_failure_is_told_in_plain_words(errors, message):
+    p = _patient({model: [err] * 9 for model, err in zip(("main", "second", "weak"), errors)}, patience=30)
+    with pytest.raises(LLMError) as failure:
+        p.generate_json(LESSON_PROMPT)
+    assert str(failure.value) == message  # the details are in the log
 
 
 def test_a_per_minute_limit_is_only_a_short_wait():
