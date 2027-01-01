@@ -49,6 +49,7 @@ def create(course_id: int):
     assignment = _service().create(
         course_id, form.get("title", ""), form.get("description", ""), form.get("due", ""),
         upload.filename if upload else "", upload, allow_pairs=form.get("allow_pairs") == "1",
+        allow_github=form.get("allow_github") == "1",
     )
     flash("המטלה פורסמה לסטודנטים", "success")
     return _page(assignment.id)
@@ -89,7 +90,7 @@ def edit(assignment_id: int):
     service.update(
         assignment_id, form.get("title", ""), form.get("description", ""), form.get("due", ""),
         upload.filename if upload else "", upload, remove_file=form.get("remove_file") == "1",
-        allow_pairs=form.get("allow_pairs") == "1",
+        allow_pairs=form.get("allow_pairs") == "1", allow_github=form.get("allow_github") == "1",
     )
     flash("המטלה עודכנה", "success")
     return _page(assignment_id)
@@ -203,6 +204,19 @@ def code_zip(submission_id: int):
     repo = sub.repos[0]
     return send_file(service.files.path(sub.code_path), as_attachment=True,
                      download_name=f"{repo.name.split('/')[-1]}-{repo.commit[:7]}.zip")
+
+
+@bp.post("/submissions/<int:submission_id>/history")
+@login_required
+def read_history(submission_id: int):
+    """Ask GitHub again how the project was built (lecturer)."""
+    service = _service()
+    sub = service.get_submission(submission_id)
+    EnrollmentService(get_db()).require_manager(service.get(sub.assignment_id).course_id, current_user())
+    sub = SubmittingService(service, current_app.extensions.get("github")).read_history(submission_id)
+    if not all(h.complete for h in sub.history):
+        flash("GitHub לא מסר עכשיו את כל המידע. אפשר לנסות שוב בעוד שעה", "error")
+    return redirect(url_for("assignments.code", submission_id=submission_id) + "#work")
 
 
 @bp.post("/assignments/<int:assignment_id>/publish-grades")

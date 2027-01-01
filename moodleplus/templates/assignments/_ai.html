@@ -13,11 +13,12 @@
   </summary>
 
   <div class="fold-body ai-body">
-  <p class="muted small">ה-AI עובר על המטלה סעיף אחר סעיף, מציע ציון ומשוב לכל הגשה, ומשווה בין כל ההגשות. הוא קורא גם פרויקטים שלמים, מ־ZIP או מ־GitHub, ולא מריץ אותם. שום דבר לא מגיע לסטודנטים עד שתאשר ותפרסם.</p>
+  <p class="muted small">ה-AI עובר על המטלה סעיף אחר סעיף, מציע ציון ומשוב לכל הגשה, ומשווה בין כל ההגשות. הוא קורא גם פרויקטים שלמים, מ־ZIP{{ ' או מ־GitHub' if a.allow_github }}, ולא מריץ אותם. שום דבר לא מגיע לסטודנטים עד שתאשר ותפרסם.</p>
 
   <form method="post" action="{{ url_for('assignments.ai_settings', assignment_id=a.id) }}" enctype="multipart/form-data" class="stack ai-settings" data-live-submit>
     <label>דגשים לבדיקה (לא חובה)
       <textarea name="guidelines" rows="3" maxlength="8000" placeholder="למשל: דיאגרמת מחלקות 40 נקודות, דיאגרמת רצף 40, קוד 20. להוריד נקודות על חוסר ב-multiplicity">{{ a.ai_guidelines }}</textarea>
+      {% if a.allow_github %}<span class="field-hint">ה־AI מתייחס לתהליך העבודה ב־GitHub רק אם כתוב עליו במטלה או כאן, למשל ״עבודה עם commits ו־issues: 10 נקודות״. בכל מקרה הוא מוצג לך בכל הגשה.</span>{% endif %}
     </label>
     <label>פתרון לדוגמה (לא חובה)<input type="file" name="solution"></label>
     {% if a.ai_solution_name %}

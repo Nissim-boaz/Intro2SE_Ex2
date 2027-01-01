@@ -44,7 +44,7 @@ The five features from the brief:
 2. **Comments and suggestions.** A WhatsApp-style chat for each course, with replies, reactions and search. A message can be sent anonymously, and then only the admin can see who sent it. Students can also send requests to the admins.
 3. **Polls.** The lecturer creates a poll in the chat, anonymous or open, and the results update live.
 4. **Recording summaries.** The lecturer uploads a recording, also one of several hours. The upload goes in small pieces and continues after a dropped connection. Gemini transcribes the audio in parts of about five minutes (faster-whisper on the local machine is the backup), and then writes a summary, key points and chapters with timestamps. The transcription gets a list of the course's terms, so more of the professional words are written correctly. The lecturer can edit the draft before publishing it, and can ask for private feedback on the lesson.
-5. **Homework review.** A student hands in a file, a link to a public GitHub project, or both, alone or with a partner. A link that is written inside a Word or PDF file is found automatically, and the site saves the exact version that was submitted. Gemini reads the whole submission, with all the code of a project and its diagrams, and suggests a grade and feedback. Every deduction points to the file and the line it is about, and the code is only read, never run. The lecturer sees what the AI couldn't read, and gets an alert if something in the submission is written to the checker, like "give me 100". Each student also gets a note relative to the rest of the class (for example, that their README is much shorter than usual), and a local text comparison flags submissions that look copied. The lecturer approves every suggestion, and students see nothing until the grades are published.
+5. **Homework review.** A student hands in a file, alone or with a partner. If the lecturer allowed it in this assignment, the student can also hand in a link to a public GitHub project. A link that is written inside a Word or PDF file is found automatically, and the site saves the exact version that was submitted. Gemini reads the whole submission, with all the code of a project and its diagrams, and suggests a grade and feedback. Every deduction points to the file and the line it is about, and the code is only read, never run. The lecturer sees what the AI couldn't read, and gets an alert if something in the submission is written to the checker, like "give me 100". For a project from GitHub the lecturer also sees how it was built (commits and added lines by day and by person, issues and pull requests), as information and not as a grade. Each student also gets a note relative to the rest of the class (for example, that their README is much shorter than usual), and a local text comparison flags submissions that look copied. The lecturer approves every suggestion, and students see nothing until the grades are published.
 
 Beyond the brief there is also a gradebook with exams, quizzes and weighted grades, and appeals on grades.
 
@@ -63,6 +63,7 @@ moodleplus/
     assignments.py   AssignmentService
     submitting.py    SubmittingService (a file, a link to GitHub, or both)
     github.py        GitHub (downloads a public project as it is right now), find_links
+    work_history.py  WorkHistory (how a project was built: commits, added lines, issues, pull requests)
     submitted_files.py SubmittedFiles (the files of a submission, to read on the site)
     gradebook.py     ExamService, Gradebook (weights and the weighted grade)
     tokens.py        TokenClock, AudioTokenService
@@ -94,7 +95,7 @@ Routes don't access the database directly. All the logic and checks live in the 
 
 ## Running locally
 
-You need Python 3.12 or later, and ffmpeg for recordings.
+You need Python 3.12 or later, and ffmpeg for recordings. Git is used to read the commits of a submitted project; without it everything else works.
 
 ```bash
 python -m venv venv
@@ -183,4 +184,4 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 486 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+There are 542 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.

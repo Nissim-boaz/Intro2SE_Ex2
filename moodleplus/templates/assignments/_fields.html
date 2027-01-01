@@ -6,6 +6,13 @@
   <input type="checkbox" name="allow_pairs" value="1"{% if a is defined and a.allow_pairs %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span>
   מותר להגיש גם בזוגות
 </label>
+<div class="switch-field">
+  <label class="switch">
+    <input type="checkbox" name="allow_github" value="1"{% if a is defined and a.allow_github %} checked{% endif %}><span class="switch-track" aria-hidden="true"></span>
+    אפשר להגיש קוד מ־GitHub
+  </label>
+  <span class="field-hint">לסטודנטים יופיע שדה לקישור, והאתר ימצא גם קישור שכתוב בתוך הקובץ. בלי זה מגישים רק קובץ.</span>
+</div>
 <label>קובץ מצורף (לא חובה)<input type="file" name="file"></label>
 {% if a is defined and a.file_name %}
 <label class="switch">

@@ -9,9 +9,10 @@ from moodleplus.services.ai_grading import AIGradingService
 from moodleplus.services.assignments import Code
 from moodleplus.services.content import FileStore
 from moodleplus.services.courses import CourseService, EnrollmentService
-from moodleplus.services.github import Repo
+from moodleplus.services.github import GitHub, Repo
 from moodleplus.services.submitted_files import SubmittedFiles
 from moodleplus.services.users import UserService
+from moodleplus.services.work_history import Commit, Issue, WorkHistory
 from tests.conftest import login
 from tests.test_ai_review import SERVER, Model, off
 from tests.test_assignments import DUE
@@ -105,6 +106,36 @@ def test_the_ais_notes_are_next_to_the_lines_and_only_for_the_lecturer(site):
     assert page.index('id="L7"') < page.index("הפונקציה ארוכה מדי") < page.index('id="L8"')
     login(client, dana.id)
     assert "הפונקציה ארוכה מדי" not in client.get(f"/submissions/{sub.id}/code?file=src/server.py").get_data(as_text=True)
+
+
+def test_only_the_lecturer_sees_how_the_project_was_built(site, monkeypatch):
+    client, _, ai, a, sub, lect, dana, _ = site
+    work = WorkHistory("shop", (Commit(1_790_000_000.0, ("dana",), "Fix <b>login</b>", 300), Commit(1_789_000_000.0, ("yoav", "dana"), "First version", 1200)),
+                       issues=(Issue(7, "Login fails", 1_789_500_000.0, True),), knows_issues=True)
+    monkeypatch.setattr(GitHub, "history", lambda *_: work)
+    code, again = f"/submissions/{sub.id}/code", f"/submissions/{sub.id}/history"
+    login(client, dana.id)
+    client.post(again)
+    assert ai.assignments.get_submission(sub.id).history == ()  # a student can't ask for it
+
+    login(client, lect.id)
+    page = client.get(code).get_data(as_text=True)
+    assert "איך נבנה הפרויקט" in page and "קרא מ־GitHub" in page  # from before this was saved
+    assert f"{code}#work" in client.get(f"/assignments/{a.id}").get_data(as_text=True)
+    page = client.post(again, follow_redirects=True).get_data(as_text=True)
+    assert "קרא מ־GitHub" not in page and "Fix &lt;b&gt;login&lt;/b&gt;" in page and "Login fails" in page and "yoav" in page
+    assert "יש כאן commits מ־2 חשבונות, וההגשה היא של סטודנט אחד" in page
+    assert "1,200 שורות" in page and "60%" in page and "40%" in page and "80% מהשורות עלו ב־commit אחד" in page
+    page = client.get(f"/assignments/{a.id}").get_data(as_text=True)
+    assert "2 commits" in page and "יש כאן commits מ־2 חשבונות" in page and f"{code}#work" in page
+
+    ai.assignments.update(a.id, "שרת", "", DUE, allow_github=True)  # so the student's page has the field for a link
+    login(client, dana.id)
+    for address in (code, f"/assignments/{a.id}", "/privacy"):  # the students aren't told that the lecturer sees it
+        page = client.get(address).get_data(as_text=True)
+        assert "איך נבנה הפרויקט" not in page and "First version" not in page
+        assert "commits" not in page and "issues" not in page and "pull requests" not in page
+    assert 'name="link"' in client.get(f"/assignments/{a.id}").get_data(as_text=True)
 
 
 def test_the_buttons_of_the_ai_panel_fit_what_is_left_to_do(site):

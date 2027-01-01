@@ -7,6 +7,12 @@ from moodleplus.services.courses import CourseService, EnrollmentService
 from moodleplus.services.users import UserService
 
 
+@pytest.fixture(autouse=True)
+def no_git(monkeypatch):
+    """Submitting a link also reads the project's history from GitHub with git. Tests never go to the internet."""
+    monkeypatch.setattr("moodleplus.services.work_history.GIT", "no-git-in-tests", raising=False)
+
+
 @pytest.fixture
 def db(tmp_path):
     conn = connect(str(tmp_path / "test.db"))

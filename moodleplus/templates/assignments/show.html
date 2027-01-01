@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "assignments/_status.html" import student_status %}
+{% from "assignments/_work.html" import work_line %}
 {% from "_search.html" import search_field %}
 {% set back_url = url_for('courses.show', course_id=course.id) ~ '#assignments' %}{% set back_label = course.name %}
 {% block title %}{{ a.title }} · {{ course.name }}{% endblock %}
@@ -152,6 +153,7 @@
     <form method="post" action="{{ url_for('assignments.submit', assignment_id=a.id) }}" enctype="multipart/form-data" class="stack submit-form" data-once>
       {% if past %}<p class="note-warn">המועד עבר. עדיין אפשר להגיש, וההגשה תסומן כמאחרת.</p>{% endif %}
       <input type="file" name="file">
+      {% if a.allow_github %}
       <details class="link-box"{% if link %} open{% endif %}>
         <summary>קישור ל־GitHub</summary>
         <div class="stack">
@@ -162,6 +164,7 @@
           {% endif %}
         </div>
       </details>
+      {% endif %}
       {% if partners %}
       <label>שותף להגשה
         <select name="partner">
@@ -251,6 +254,7 @@
             <summary class="pill {{ 'pill-warn' if sub.appeal_status == 'pending' else 'pill-' ~ (sub.grade|tone) if sub.graded else 'pill-brand' }}">
               {% if sub.appeal_status == 'pending' %}ערעור · ציון {{ sub.grade }}{% elif sub.graded %}ציון {{ sub.grade }}{% else %}לבדיקה{% endif %}
             </summary>
+            {{ work_line(sub) }}
             {% if sub.appeal_status == 'pending' %}
             <form method="post" action="{{ url_for('assignments.resolve_appeal', submission_id=sub.id) }}" class="grade-form appeal-resolve">
               <p class="appeal-text" dir="auto"><strong>הערעור:</strong> {{ sub.appeal_text }}</p>

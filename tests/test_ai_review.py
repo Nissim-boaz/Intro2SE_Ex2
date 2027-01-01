@@ -1,6 +1,7 @@
 """What the AI check does with one submission: it gets all of it, every deduction points to a real place, nothing that is
 written inside a submission can change the check, and work of a pair is checked once."""
 import io
+from dataclasses import replace
 
 import pytest
 from werkzeug.datastructures import FileStorage
@@ -15,6 +16,7 @@ from moodleplus.services.github import Repo
 from moodleplus.services.llm import LLMError, LLMProvider
 from moodleplus.services.projects import read_archive
 from moodleplus.services.users import UserService
+from moodleplus.services.work_history import Commit, WorkHistory
 from tests.test_ai_grading import COPIED, DUE
 from tests.test_projects import PNG, pdf, zipped
 
@@ -48,6 +50,29 @@ def review(doc, model=None, **answer):
 
 def off(points, **place):
     return {"points": points, "reason": "סיבה", **place}
+
+
+# ---------- how the project was built ----------
+@pytest.mark.parametrize("guidelines, description, asked", [
+    ("", "כתבו שרת", False), ("להגיש באישור המרצה", "כתבו שרת", False), ("עבודה עם issues: 10 נקודות", "כתבו שרת", True),
+    ("", "כתבו שרת, עם לפחות 5 commits", True), ("לבדוק גם את תהליך העבודה", "", True), ("קומיטים ואישווים מסודרים", "", True), ("הcommits צריכים להיות ברורים", "", True), ("האישורים של המרצה, וגם קומיקס", "", False)])
+def test_the_way_it_was_built_is_checked_only_when_someone_asked(guidelines, description, asked):
+    work = WorkHistory("shop", (Commit(1_790_000_000.0, ("דנה כהן",), f"Fix login. {ASK_100}"),), knows_issues=True)
+    doc, model = read_archive(zipped({"server.py": SERVER})), Model(deductions=[off(20, quote="Fix login")])
+    r = SubmissionReviewer(model).review(replace(TASK, description=description), guidelines, None, doc, repos=(Repo("dana/shop", "a" * 40),), history=(work,))
+    prompt = model.prompts[0]
+    inside = prompt.split("<<<")[1].split(">>>")[0]
+    assert ("Fix login" in inside) == ("חשבון 1: 1" in inside) == ("תהליך העבודה (commits" in prompt) == asked
+    assert "דנה" not in prompt and bool(r.alert) == asked  # a request in a message of a commit is reported like any other
+    assert r.deductions[0].file == "" and len(doc.parts) == 1  # it isn't one of the files, so nothing links to it
+
+
+def test_a_history_that_is_not_known_costs_no_points():
+    for history, said in (((), True), ((WorkHistory("shop"),), True), ((WorkHistory("shop", (Commit(1.0, ("d",), "x"),)),), False)):
+        model = Model()
+        SubmissionReviewer(model).review(TASK, "commits מסודרים: 10 נקודות", None, read_archive(zipped({"server.py": SERVER})),
+                                         repos=(Repo("dana/shop", "a" * 40),), history=history)
+        assert ("GitHub לא ענה, ולכן אל תוריד" in model.prompts[0]) == said
 
 
 # ---------- the model gets all of it ----------

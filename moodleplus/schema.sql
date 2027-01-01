@@ -201,6 +201,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     file_name   TEXT NOT NULL DEFAULT '',
     grades_published INTEGER NOT NULL DEFAULT 0,  -- 0: המרצה בודק, והסטודנטים עוד לא רואים ציונים
     allow_pairs      INTEGER NOT NULL DEFAULT 0,  -- מותר להגיש בזוגות
+    allow_github     INTEGER NOT NULL DEFAULT 0,  -- אפשר להגיש קוד מ-GitHub. בלי זה מגישים רק קובץ
     weight           REAL NOT NULL DEFAULT 0,      -- אחוז מהציון הסופי בקורס
     -- פתרון לסטודנטים (לא חובה). מתפרסם רק אחרי המועד, והפרסום סוגר את ההגשה
     solution_path      TEXT NOT NULL DEFAULT '',
@@ -229,6 +230,7 @@ CREATE TABLE IF NOT EXISTS submissions (
     link          TEXT NOT NULL DEFAULT '',
     repos         TEXT NOT NULL DEFAULT '',  -- JSON: [{"name": "dana/shop", "commit": "...", ...}]
     code_path     TEXT NOT NULL DEFAULT '',
+    history       TEXT NOT NULL DEFAULT '',  -- JSON: איך כל פרויקט נבנה, commits ו-issues (work_history.py). רק המרצים רואים
     -- השותף שהסטודנט בחר. ההגשה משותפת רק אם גם אצל השותף רשום הסטודנט הזה, ואז לשתי השורות אותם קבצים
     partner_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
     submitted_at  REAL NOT NULL,

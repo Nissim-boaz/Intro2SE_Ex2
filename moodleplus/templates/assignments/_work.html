@@ -1,0 +1,74 @@
+{# How a project was built: the commits, issues and pull requests on GitHub (services/work_history.py). Only for the lecturer. #}
+{% macro commits_of(h) -%}{{ 'לפחות ' if h.more }}{{ h.commits|length|count_he('commit אחד', 'commits') }}{%- endmacro %}
+
+{% macro lines_of(n) -%}{{ 'שורה אחת' if n == 1 else '{:,} שורות'.format(n) }}{%- endmacro %}
+
+{# One line, in the list of submissions #}
+{% macro work_line(sub) -%}
+{% if sub.repos and not sub.history|selectattr('commits')|list %}
+<p class="work-line small muted">עוד לא ידוע איך נבנה הפרויקט. <a href="{{ url_for('assignments.code', submission_id=sub.id) }}#work">לקריאה מ־GitHub</a></p>
+{% endif %}
+{% for h in sub.history if h.commits %}
+<p class="work-line small"><strong>{% if sub.history|length == 1 %}איך נבנה הפרויקט{% else %}<bdi>{{ h.repo }}</bdi>{% endif %}:</strong>
+  {{ commits_of(h) }} {{ 'ביום אחד' if h.days == 1 else 'ב־%d ימים' % h.days }}, {{ h.people|length|count_he('חשבון אחד', 'חשבונות') }}
+  {%- if h.knows_issues %}, {% if h.issues %}{{ 'לפחות ' if h.more_issues }}{{ h.issues|length|count_he('issue אחד', 'issues') }}{% else %}בלי issues{% endif %}{% endif %}.
+  <a href="{{ url_for('assignments.code', submission_id=sub.id) }}#work">פירוט</a></p>
+{% for remark in h.remarks(2 if sub.partner_name else 1) %}<p class="note-warn work-remark">{{ remark }}</p>{% endfor %}
+{% endfor %}
+{%- endmacro %}
+
+{# All of it, on the page of the code. Closed while moving between files, so that the code stays near the top #}
+{% macro work_panel(sub, now) -%}
+<details class="panel fold" id="work"{% if not request.args.get('file') %} open{% endif %}>
+  <summary class="fold-head"><h2>איך נבנה הפרויקט</h2><span class="fold-chevron" aria-hidden="true"></span></summary>
+  <div class="fold-body stack">
+    {% set missing = not sub.history or sub.history|rejectattr('complete')|list %}
+    {% for h in sub.history if h.commits %}
+    <section class="work">
+      {% if sub.history|length > 1 %}<h3><bdi>{{ h.repo }}</bdi></h3>{% endif %}
+      {% for remark in h.remarks(2 if sub.partner_name else 1) %}<p class="note-warn work-remark">{{ remark }}</p>{% endfor %}
+      {% set closed, merged = h.issues|selectattr('done')|list|length, h.pulls|selectattr('done')|list|length %}
+      <dl class="facts">
+        <div><dt>commits</dt><dd>{{ h.commits|length }}{{ '+' if h.more }}</dd></div>
+        <div><dt>{{ 'יום' if h.days == 1 else 'ימים' }} עם <bdi>commits</bdi></dt><dd>{{ h.days }}</dd></div>
+        <div><dt>{{ 'חשבון' if h.people|length == 1 else 'חשבונות' }}</dt><dd>{{ h.people|length }}</dd></div>
+        <div><dt><bdi>issues</bdi>{% if closed %}, {{ closed|count_he('אחד נסגר', 'נסגרו') }}{% endif %}</dt><dd>{{ h.issues|length if h.knows_issues else '?' }}{{ '+' if h.more_issues }}</dd></div>
+        <div><dt><bdi>pull requests</bdi>{% if merged %}, {{ merged|count_he('אחד מוזג', 'מוזגו') }}{% endif %}</dt><dd>{{ h.pulls|length if h.knows_issues else '?' }}{{ '+' if h.more_issues }}</dd></div>
+      </dl>
+      {% if h.days > 1 %}
+      {% set step = h.bars[0].days %}
+      <figure class="strip" style="--bars:{{ h.bars|length }}">
+        <figcaption class="xsmall muted">{{ 'כמה שורות נוספו' if h.lines else 'כמה commits היו' }} {{ {1: 'בכל יום', 7: 'בכל שבוע', 30: 'בכל חודש'}.get(step, 'בכל %d ימים' % step) }}</figcaption>
+        <div class="strip-bars" role="img" aria-label="{{ commits_of(h) }} ב־{{ h.days }} ימים, מ־{{ h.first|day_he(now) }} עד {{ h.last|day_he(now) }}">
+          {% for b in h.bars %}<span title="{{ '%d ימים מ־' % b.days if b.days > 1 }}{{ b.at|day_he(now) }}: {{ b.commits|count_he('commit אחד', 'commits') if b.commits else 'אין commits' }}{% if b.lines %}, {{ lines_of(b.lines) }}{% endif %}">{% if b.commits %}<i style="height:{{ b.height }}%"></i>{% endif %}</span>{% endfor %}
+        </div>
+        <div class="strip-ends xsmall muted"><span>{{ h.first|day_he(now) }}</span><span>{{ h.last|day_he(now) }}</span></div>
+      </figure>
+      {% endif %}
+      {% if h.people %}
+      <table class="work-people small">
+        <thead><tr><th scope="col">חשבון</th><th scope="col">commits</th>{% if h.lines %}<th scope="col">מהשורות</th>{% endif %}</tr></thead>
+        <tbody>{% for name, n in h.people %}<tr><td><bdi>{{ name }}</bdi></td><td>{{ n }}</td>{% if h.lines %}<td>{{ h.shares[name] }}%</td>{% endif %}</tr>{% endfor %}</tbody>
+      </table>
+      {% endif %}
+      <details class="work-list"><summary>כל ה־commits</summary>
+        <ul class="list-scroll">{% for c in h.commits %}<li><span dir="auto">{{ c.text }}</span><span class="xsmall muted">{% if c.lines %}{{ lines_of(c.lines) }} · {% endif %}{{ c.at|when_he(now) }}{% if c.who %} · <bdi>{{ c.who|join(', ') }}</bdi>{% endif %}</span></li>{% endfor %}</ul>
+      </details>
+      {% for title, items, done, not_done in (('כל ה־issues', h.issues, 'נסגר', 'פתוח'), ('כל ה־pull requests', h.pulls, 'מוזג', 'לא מוזג')) if items %}
+      <details class="work-list"><summary>{{ title }}</summary>
+        <ul class="list-scroll">{% for i in items %}<li><span dir="auto">{{ i.title }}</span><span class="xsmall muted">{{ i.at|when_he(now) }} · {{ done if i.done else not_done }}</span></li>{% endfor %}</ul>
+      </details>
+      {% endfor %}
+    </section>
+    {% endfor %}
+    {% if missing %}
+    <form class="row" method="post" action="{{ url_for('assignments.read_history', submission_id=sub.id) }}" data-once>
+      <span class="small muted">{{ 'לא כל המידע נקרא מ־GitHub.' if sub.history|selectattr('commits')|list else 'ההיסטוריה של הפרויקט עוד לא נקראה.' }}</span>
+      <button class="btn btn-quiet btn-sm">קרא מ־GitHub</button>
+    </form>
+    {% endif %}
+    {% if sub.history|selectattr('lines')|list %}<p class="xsmall muted">נספרות שורות שנוספו או השתנו בקוד ובמסמכי טקסט, בלי ספריות ובלי קובצי נתונים.</p>{% endif %}
+    <p class="xsmall muted">רק המרצה רואה את זה. המספרים לא מודדים את איכות העבודה: אפשר לעבוד הרבה ולשמור מעט, ושניים יכולים לעבוד יחד מחשבון אחד.</p>
+  </div>
+</details>
+{%- endmacro %}

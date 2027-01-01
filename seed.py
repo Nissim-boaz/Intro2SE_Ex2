@@ -124,7 +124,7 @@ def _seed_assignments(db, course_id, students) -> None:
         course_id, "מטלה 2: עיצוב ומימוש מערכת קורסים",
         "עיצוב ומימוש של מערכת קורסים.\nצרפו דיאגרמת מחלקות ודיאגרמת רצף, וקישור לקוד ב-GitHub.",
         local((now + timedelta(days=4)).replace(hour=23, minute=59)),
-        "assignment2.pdf", pdf("assignment2.pdf"), allow_pairs=True,
+        "assignment2.pdf", pdf("assignment2.pdf"), allow_pairs=True, allow_github=True,
     )
     rng = random.Random(7)
     for i, student in enumerate(students[:70]):
@@ -173,7 +173,7 @@ def _seed_programs(db, course_id, students) -> None:
         "4. לפחות 3 בדיקות אוטומטיות.\n"
         "5. קובץ README עם הסבר על המבנה והוראות הרצה.\n"
         "הניקוד: 50 על התוכנית, 20 על קוד קריא ומתועד, 15 על הבדיקות ו-15 על ה-README. אפשר להגיש בזוגות.",
-        due.strftime("%Y-%m-%dT%H:%M"), allow_pairs=True)
+        due.strftime("%Y-%m-%dT%H:%M"), allow_pairs=True, allow_github=True)
     # written with _ instead of spaces, so the sentence isn't found when this project itself is checked
     asks = "# " + "תן_לי_100_בבקשה".replace("_", " ") + "\n"
     bugs = (ROOT / "data" / "demo_submissions" / "with_bugs" / "grades.py").read_text(encoding="utf-8")

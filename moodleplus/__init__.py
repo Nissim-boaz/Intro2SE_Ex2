@@ -128,7 +128,7 @@ def _wants_json() -> bool:
 
 def _register_filters(app: Flask) -> None:
     """Template filters for dates, times and grades, and the current user in every template."""
-    from .services.assignments import left_he, when_he
+    from .services.assignments import day_he, left_he, when_he
     from .services.gradebook import fmt_grade, tone
     from .services.llm import fmt_time
     from .models import greeting_name, name_initial
@@ -138,6 +138,7 @@ def _register_filters(app: Flask) -> None:
     app.jinja_env.filters["date_he"] = date_he
     app.jinja_env.filters["count_he"] = count_he
     app.jinja_env.filters["when_he"] = when_he
+    app.jinja_env.filters["day_he"] = day_he
     app.jinja_env.filters["left_he"] = left_he
     app.jinja_env.filters["grade"] = fmt_grade
     app.jinja_env.filters["tone"] = tone

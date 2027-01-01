@@ -14,6 +14,7 @@ from ..errors import NotFound, ValidationError
 from .content import FileStore
 from .github import Repo
 from .submitted_files import NOT_TEXT
+from .work_history import WorkHistory, from_json, to_json
 from ..models import User
 
 MAX_GRADE = 100
@@ -29,16 +30,17 @@ def parse_due(value: str) -> float:
         raise ValidationError("צריך לבחור תאריך ושעה להגשה")
 
 
-def when_he(ts: float, now: float | None = None) -> str:
-    """A timestamp -> 'היום, 14:05', 'מחר, 23:59' or '25 בנובמבר, 23:59'. The year shows only when it isn't the current year."""
-    dt = datetime.fromtimestamp(ts)
+def day_he(ts: float, now: float | None = None) -> str:
+    """A timestamp -> 'היום', 'מחר' or '25 בנובמבר'. The year shows only when it isn't the current year."""
+    day = datetime.fromtimestamp(ts).date()
     today = datetime.fromtimestamp(now if now is not None else time.time()).date()
-    days = (dt.date() - today).days
     named = {0: "היום", -1: "אתמול", 1: "מחר"}
-    if days in named:
-        return f"{named[days]}, {dt:%H:%M}"
-    date = f"{dt.day} ב{HEBREW_MONTHS[dt.month - 1]}" + (f" {dt.year}" if dt.year != today.year else "")
-    return f"{date}, {dt:%H:%M}"
+    return named.get((day - today).days) or f"{day.day} ב{HEBREW_MONTHS[day.month - 1]}" + (f" {day.year}" if day.year != today.year else "")
+
+
+def when_he(ts: float, now: float | None = None) -> str:
+    """A timestamp -> 'היום, 14:05', 'מחר, 23:59' or '25 בנובמבר, 23:59'."""
+    return f"{day_he(ts, now)}, {datetime.fromtimestamp(ts):%H:%M}"
 
 
 def left_he(seconds: float) -> str:
@@ -80,6 +82,7 @@ class Assignment:
     solution_name: str = ""
     solution_published: bool = False   # students see the solution, and submission is closed
     allow_pairs: bool = False
+    allow_github: bool = False         # code can be handed in with a link. Without it, only a file
 
     @property
     def due_input(self) -> str:
@@ -92,7 +95,8 @@ class Assignment:
                    r["file_path"], r["file_name"], r["created_at"], bool(r["grades_published"]),
                    r["ai_guidelines"], r["ai_solution_path"], r["ai_solution_name"], r["ai_status"], r["ai_error"],
                    r["ai_job"], r["ai_done"], r["ai_total"],
-                   r["solution_path"], r["solution_name"], bool(r["solution_published"]), bool(r["allow_pairs"]))
+                   r["solution_path"], r["solution_name"], bool(r["solution_published"]), bool(r["allow_pairs"]),
+                   bool(r["allow_github"]))
 
 
 def inside_he(line: int, page: int) -> str:
@@ -111,6 +115,7 @@ class Code(NamedTuple):
     link: str                 # as the student typed it. Empty if it was found inside the submitted document
     repos: tuple[Repo, ...]
     data: bytes
+    history: tuple[WorkHistory, ...] = ()  # how each of them was built
 
 
 @dataclass(frozen=True)
@@ -192,6 +197,7 @@ class Submission:
     ai_read: WhatWasRead = WhatWasRead()
     ai_weak: bool = False          # the simple model wrote the suggestion, because the good ones were busy
     ai_checks: tuple[Check, ...] = ()
+    history: tuple[WorkHistory, ...] = ()  # how each of the repos was built. Only for the lecturer
 
     @property
     def has_files_to_show(self) -> bool:
@@ -242,7 +248,7 @@ class Submission:
                    tuple(_saved(Repo, r["repos"])), r["code_path"], r["partner_id"],
                    r["chosen"] or "" if r["pair"] else "", "" if r["pair"] else r["chosen"] or "", bool(r["same"]),
                    next(iter(_saved(WhatWasRead, r["ai_read"])), WhatWasRead()), bool(r["ai_weak"]),
-                   tuple(_saved(Check, r["ai_checks"])))
+                   tuple(_saved(Check, r["ai_checks"])), from_json(r["history"]))
 
 
 def saved_as(items) -> str:
@@ -292,24 +298,24 @@ class AssignmentService:
         return Assignment.from_row(row)
 
     def create(self, course_id: int, title: str, description: str, due: str,
-               file_name: str = "", upload=None, allow_pairs: bool = False) -> Assignment:
+               file_name: str = "", upload=None, allow_pairs: bool = False, allow_github: bool = False) -> Assignment:
         """Publish an assignment, with an optional attached file."""
         title = self._title(title)
         due_at = parse_due(due)
         rel = self.files.save_stream(f"assignments/{course_id}", file_name, upload) if file_name else ""
         cur = self.db.execute(
-            "INSERT INTO assignments (course_id, title, description, due_at, file_path, file_name, allow_pairs) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (course_id, title, description.strip(), due_at, rel, file_name if rel else "", int(allow_pairs)),
+            "INSERT INTO assignments (course_id, title, description, due_at, file_path, file_name, allow_pairs, allow_github) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (course_id, title, description.strip(), due_at, rel, file_name if rel else "", int(allow_pairs), int(allow_github)),
         )
         self.db.commit()
         return self.get(cur.lastrowid)
 
     def update(self, assignment_id: int, title: str, description: str, due: str,
                file_name: str = "", upload=None, remove_file: bool = False,
-               allow_pairs: bool | None = None) -> Assignment:
+               allow_pairs: bool | None = None, allow_github: bool | None = None) -> Assignment:
         """Change the assignment. A new file replaces the old one; remove_file deletes it.
-        Pairs that already submitted stay pairs, also if pairs aren't allowed any more."""
+        What was already submitted stays as it is, also if pairs or code from GitHub aren't allowed any more."""
         current = self.get(assignment_id)
         title = self._title(title)
         due_at = parse_due(due)
@@ -322,9 +328,10 @@ class AssignmentService:
             name = file_name
         self.db.execute(
             "UPDATE assignments SET title = ?, description = ?, due_at = ?, file_path = ?, file_name = ?, "
-            "allow_pairs = ? WHERE id = ?",
+            "allow_pairs = ?, allow_github = ? WHERE id = ?",
             (title, description.strip(), due_at, path, name,
-             int(current.allow_pairs if allow_pairs is None else allow_pairs), assignment_id),
+             int(current.allow_pairs if allow_pairs is None else allow_pairs),
+             int(current.allow_github if allow_github is None else allow_github), assignment_id),
         )
         self.db.commit()
         return self.get(assignment_id)
@@ -451,13 +458,14 @@ class AssignmentService:
         before = self.submission_of(assignment_id, student.id)
         path, name = (before.file_path, before.file_name) if before and keep_file and not file_name else ("", "")
         if not (file_name or path or code):
-            raise ValidationError("בחר קובץ להגשה, או כתוב קישור ל-GitHub")
+            raise ValidationError("בחר קובץ להגשה" + (", או כתוב קישור ל-GitHub" if assignment.allow_github else ""))
 
         folder = f"submissions/{assignment.id}"
         if file_name:
             path, name = self.files.save_stream(folder, file_name, upload), file_name
         code_path = self.files.save(folder, "code.zip", code.data) if code else ""
-        values = (path, name, code.link if code else "", saved_as(code.repos) if code else "", code_path, self.clock())
+        values = (path, name, code.link if code else "", saved_as(code.repos) if code else "", code_path,
+                  to_json(code.history) if code else "", self.clock())
 
         unused = [before] if before else []
         rows = [(student.id, partner_id)]
@@ -478,15 +486,21 @@ class AssignmentService:
         """Write one student's row. Work that replaces an earlier submission starts without a grade and a suggestion."""
         self.db.execute(
             "INSERT INTO submissions (assignment_id, student_id, partner_id, file_path, file_name, link, repos, "
-            "code_path, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "code_path, history, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (assignment_id, student_id) DO UPDATE SET partner_id = excluded.partner_id, "
             "file_path = excluded.file_path, file_name = excluded.file_name, link = excluded.link, "
-            "repos = excluded.repos, code_path = excluded.code_path, submitted_at = excluded.submitted_at, "
+            "repos = excluded.repos, code_path = excluded.code_path, history = excluded.history, submitted_at = excluded.submitted_at, "
             "grade = NULL, feedback = '', graded_at = 0, ai_grade = NULL, ai_flag = '', ai_alert = '', "
             "ai_off_topic = 0, ai_class_note = '', ai_error = '', ai_at = 0",
             (assignment_id, student_id, partner_id, *values))
         self.db.execute("DELETE FROM assignment_zeros WHERE assignment_id = ? AND student_id = ?",
                         (assignment_id, student_id))  # they submitted after all, so the 0 for not submitting is cancelled
+
+    def save_history(self, sub: Submission, history: tuple[WorkHistory, ...]) -> None:
+        """Save how the submitted projects were built, for both partners. Not if other work was submitted meanwhile."""
+        self.db.executemany("UPDATE submissions SET history = ? WHERE id = ? AND submitted_at = ?",
+                            [(to_json(history), row, sub.submitted_at) for row in self.pair_ids(sub)])
+        self.db.commit()
 
     def _delete_unused(self, paths) -> None:
         """Delete files that no submission points to any more. Partners share their files."""

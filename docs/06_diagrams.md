@@ -222,6 +222,7 @@ classDiagram
     +grades_published
     +solution_published
     +allow_pairs
+    +allow_github
   }
   class Submission {
     +id
@@ -229,6 +230,7 @@ classDiagram
     +partner_id
     +file_name
     +repos
+    +history
     +submitted_at
     +grade
     +appeal_status
@@ -250,9 +252,21 @@ classDiagram
   }
   class SubmittingService {
     +submit(assignment_id, student, file_name, upload, link, partner_id) tuple
+    +read_history(submission_id) Submission
   }
   class GitHub {
     +fetch(link) Snapshot
+    +history(repo, until) WorkHistory
+  }
+  class WorkHistory {
+    +commits
+    +issues
+    +pulls
+    +people
+    +shares
+    +bars
+    +remarks(students) list
+    +for_checker() str
   }
   class ExamService {
     +create(course_id, title, kind, held_on, weight) Exam
@@ -305,10 +319,12 @@ classDiagram
   Assignment "1" o-- "*" Submission
   Submission "1" *-- "*" Deduction
   Submission "1" *-- "*" Check
+  Submission "1" *-- "*" WorkHistory
   AssignmentService ..> Assignment
   AssignmentService ..> Submission
   SubmittingService --> AssignmentService
   SubmittingService --> GitHub
+  GitHub ..> WorkHistory
   AIGradingService --> AssignmentService
   AIGradingService ..> SubmissionReviewer : one per run
   AIGradingService ..> ClassComparer : once per run
@@ -456,6 +472,7 @@ sequenceDiagram
 ```
 
 ### Submitting code from GitHub
+In an assignment that allows it. In the others only the file is saved.
 ```mermaid
 %%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 sequenceDiagram
@@ -468,6 +485,8 @@ sequenceDiagram
   S->>H: fetch(link)
   alt the project opens
     H-->>S: the code as a ZIP, with the number of the version
+    S->>H: history(repo, now)
+    H-->>S: the commits, issues and pull requests (or nothing, and the submission goes on)
   else private, or a mistake in the link
     H-->>S: an error
     Note over S: the file is still submitted, and the student sees a note

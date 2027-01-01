@@ -12,12 +12,14 @@ from moodleplus.services.courses import CourseService, EnrollmentService
 from moodleplus.services.github import GitHub
 from moodleplus.services.submitting import SubmittingService
 from moodleplus.services.users import UserService
+from moodleplus.services.work_history import Commit
 from tests.conftest import login
 from tests.test_assignments import DUE, DUE_TS, Clock
 from tests.test_github import SHA, FakeWeb, archive
 from tests.test_projects import zipped
 
 SHOP = "https://github.com/dana/shop"
+ISSUES = "https://api.github.com/repos/dana/shop/issues?state=all&per_page=100"
 
 
 def upload(name, data=b"x"):
@@ -37,7 +39,7 @@ def world(db, people, tmp_path):
     third = UserService(db).create("s3@test.ac.il", "סטודנט שלוש", "student")
     EnrollmentService(db).enroll(people["course"].id, third)
     web = FakeWeb({f"{SHOP}/archive/HEAD.zip": archive({"app.py": "v1"})})
-    a = asg.create(people["course"].id, "מטלה", "", DUE, allow_pairs=True)
+    a = asg.create(people["course"].id, "מטלה", "", DUE, allow_pairs=True, allow_github=True)
     return SubmittingService(asg, GitHub(web)), asg, a, web, (people["s1"], people["s2"], third)
 
 
@@ -66,6 +68,21 @@ def test_a_bad_link_changes_nothing(world):
     assert asg.submission_of(a.id, dana.id) == first
     with pytest.raises(ValidationError):
         desk.submit(a.id, dana, link=" ".join(f"https://github.com/dana/p{i}" for i in range(4)))
+
+
+def test_an_assignment_without_code_takes_only_a_file(world, people):
+    desk, asg, _, web, (dana, *_) = world
+    summary = asg.create(people["course"].id, "סיכום מאמר", "", DUE)
+    with pytest.raises(ValidationError) as with_link:
+        desk.submit(summary.id, dana, "s.pdf", upload("s.pdf"), link=SHOP)
+    assert "רק קובץ" in with_link.value.message and asg.submission_of(summary.id, dana.id) is None
+    with pytest.raises(ValidationError) as empty:
+        desk.submit(summary.id, dana)
+    sub, notes = desk.submit(summary.id, dana, "s.docx", upload("s.docx", word(f"המאמר נמצא כאן {SHOP}")))
+    assert sub.file_name == "s.docx" and sub.repos == () and notes == [] and web.asked == []  # a link in the text is only a link
+    with pytest.raises(ValidationError) as same:
+        desk.submit(summary.id, dana)
+    assert "קישור" not in empty.value.message + same.value.message
 
 
 def test_the_link_inside_a_word_file_is_found(world):
@@ -204,7 +221,53 @@ def test_deleting_the_assignment_deletes_the_code_too(world):
     assert not asg.files.path(sub.file_path).exists() and not asg.files.path(sub.code_path).exists()
 
 
+# ---------- how the project was built ----------
+def test_the_history_of_the_project_is_saved_with_the_submission(world, monkeypatch):
+    desk, asg, a, web, (dana, yoav, _) = world
+    built = [Commit(DUE_TS - 86400, ("dana",), "First version")]
+    monkeypatch.setattr("moodleplus.services.github.read_commits", lambda *_: (tuple(built), False) if built else None)
+    sub, _ = desk.submit(a.id, dana, link=SHOP, partner_id=yoav.id)
+    assert [c.text for c in sub.history[0].commits] == ["First version"] and asg.submission_of(a.id, yoav.id).history == sub.history
+    built.clear()  # GitHub doesn't answer: the work is submitted anyway
+    sub, notes = desk.submit(a.id, dana, link=SHOP, partner_id=yoav.id)
+    assert notes == [] and sub.repos and not sub.history[0].commits and not desk.read_history(sub.id).history[0].commits
+    built.append(Commit(DUE_TS - 60, ("dana",), "Second version"))  # the lecturer asks again, and it is saved for both
+    desk.read_history(sub.id)
+    assert [asg.submission_of(a.id, s.id).history[0].commits[0].text for s in (dana, yoav)] == ["Second version"] * 2
+    web.pages[ISSUES] = b"[]"
+    assert desk.read_history(sub.id).history[0].complete
+    built.clear()
+    del web.pages[ISSUES]
+    assert desk.read_history(sub.id).history[0].complete  # GitHub doesn't answer, and what is known isn't lost
+    sub, _ = desk.submit(a.id, dana, "a.pdf", upload("a.pdf"), partner_id=yoav.id)
+    assert sub.repos == sub.history == ()  # other work, so the old history isn't about it
+
+
 # ---------- the pages ----------
+def test_the_lecturer_chooses_if_code_from_github_can_be_submitted(app, client):
+    conn = connect(app.config["DATABASE"])
+    lect = UserService(conn).create("l@test.ac.il", "מרצה", "lecturer")
+    dana = UserService(conn).create("d@test.ac.il", "דנה כהן", "student")
+    course = CourseService(conn).create("קורס")
+    EnrollmentService(conn).enroll_many(course.id, [lect, dana])
+
+    def page_of(user):
+        login(client, user.id)
+        return client.get("/assignments/1").get_data(as_text=True)
+
+    login(client, lect.id)
+    assert 'name="allow_github"' in client.get(f"/courses/{course.id}").get_data(as_text=True)  # in the form of a new assignment
+    form = {"title": "סיכום מאמר", "due": DUE}
+    client.post(f"/courses/{course.id}/assignments", data=form)
+    page = page_of(dana)
+    assert 'name="file"' in page and "GitHub" not in page and 'name="link"' not in page
+    assert 'name="allow_github" value="1">' in page_of(lect)
+    client.post("/assignments/1/edit", data=form | {"allow_github": "1"})  # it can also be turned on later
+    assert 'name="allow_github" value="1" checked>' in page_of(lect)
+    assert 'name="link"' in page_of(dana)
+    conn.close()
+
+
 def test_the_pages_of_a_pair(app, client):
     conn = connect(app.config["DATABASE"])
     users = UserService(conn)
@@ -215,7 +278,7 @@ def test_the_pages_of_a_pair(app, client):
     app.extensions["github"] = GitHub(FakeWeb({f"{SHOP}/archive/HEAD.zip": archive({"app.py": "print(1)\nprint(2)"})}))
 
     login(client, lect.id)
-    client.post(f"/courses/{course.id}/assignments", data={"title": "פרויקט", "due": DUE, "allow_pairs": "1"})
+    client.post(f"/courses/{course.id}/assignments", data={"title": "פרויקט", "due": DUE, "allow_pairs": "1", "allow_github": "1"})
     login(client, dana.id)
     page = client.get("/assignments/1").get_data(as_text=True)
     assert "קישור ל־GitHub" in page and f'<option value="{yoav.id}"' in page and "יואב לוי" in page

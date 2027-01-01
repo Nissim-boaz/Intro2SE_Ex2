@@ -20,11 +20,13 @@ from typing import NamedTuple
 
 from .assignments import Assignment, Check, Deduction, place_he
 from .code_measures import long_functions
-from .documents import ATTACHED, CODE, OUTLINE, Blob, Document, without_marks
+from .documents import ATTACHED, CODE, DOCUMENT, OUTLINE, Blob, Document, Part, without_marks
 from .github import Repo
 from .llm import LLMError, LLMProvider
+from .work_history import WorkHistory
 
 HIDDEN_ID = "[ת״ז]"
+HISTORY = "ההיסטוריה ב-GitHub"  # shown like one more file, when the way the project was built is checked too
 MAX_DEDUCTIONS = 20
 MAX_CHECKS = 80
 MOST_NAMES = 200  # of files that weren't sent, in one line of the prompt
@@ -69,7 +71,7 @@ class SubmissionReviewer:
 <<<{fence}
 {submission}
 {fence}>>>
-{not_sent}{measured}
+{not_sent}{measured}{process}
 איך לבדוק:
 - התחל מ-rules: ההוראות הכלליות של המטלה שחלות על כל סעיף, למשל ״בכל שלב צלמו מסך והסבירו״.
 - אחר כך checks: שורה לכל סעיף של המטלה, לפי הסדר ובלי לאחד סעיפים, ואחריהן שורה לכל מה שצריך לצרף ושורה לאיכות הקוד. אל תניח שסעיף מולא כי שאר העבודה טובה.
@@ -114,6 +116,17 @@ class SubmissionReviewer:
 נמדד בקוד של ההגשה, והמספרים מדויקים. אלה הפונקציות הארוכות ביותר בה:
 {functions}
 """
+    PROCESS = f"""
+המטלה או המרצה מתייחסים גם לתהליך העבודה (commits, issues ו-pull requests). הוא נמצא בתוך ההגשה, תחת הכותרת ״{HISTORY}״:
+- בדוק לפיו רק דרישות על תהליך העבודה. הוא לא משנה את הניקוד על שאר העבודה.
+- הרבה commits הם לא עבודה טובה יותר. הסתכל אם העבודה התקדמה בשלבים ואם ההודעות ברורות, ואל תבקש מספר מסוים אם המטלה לא ביקשה.
+- אם לאחד השותפים יש פחות commits, זה לא אומר שהוא עבד פחות. אפשר לעבוד יחד על מחשב אחד.
+- אל תוריד נקודות על מה שכתוב שם שהוא לא ידוע.
+"""
+    NO_HISTORY = """
+המטלה או המרצה מתייחסים גם לתהליך העבודה (commits, issues ו-pull requests), אבל GitHub לא ענה, ולכן אל תוריד עליו נקודות. \
+כתוב ב-reason שהמרצה צריך לבדוק את זה בעצמו.
+"""
     PAIR = "ההגשה היא של זוג סטודנטים שעבדו יחד, ולכן פנה אליהם בלשון רבים: ״צירפתם״, ״כדאי לכם״.\n"
     HIDDEN = f"במקום מספרי זהות כתוב {HIDDEN_ID}.\n"
 
@@ -121,14 +134,18 @@ class SubmissionReviewer:
         self.provider = provider
 
     def review(self, assignment: Assignment, guidelines: str, solution: Document | None, submission: Document,
-               assignment_file: Document | None = None, repos: tuple[Repo, ...] = (), pair: bool = False) -> Review:
+               assignment_file: Document | None = None, repos: tuple[Repo, ...] = (), pair: bool = False,
+               history: tuple[WorkHistory, ...] = ()) -> Review:
         """Build the prompt, ask the model, and check its answer against the submission.
 
         The files that the model reads itself (PDFs, pictures) are sent next to the prompt, each after a line that says
         what it is. The name of a single submitted file isn't sent, because it often holds the student's ID number.
+        How the project was built is sent only if the assignment or the lecturer talks about it.
         """
         fence = secrets.token_hex(8)  # new in every request, so a student can't write a text that seems to be outside
-        text = _shown(submission)
+        about_process = repos and _ABOUT_PROCESS.search("\n".join((guidelines, assignment.description, assignment_file.text if assignment_file else "")))
+        seen = with_history(submission, history) if about_process else submission
+        text = _shown(seen)
         not_sent = [f"- {hide_ids(note.short(MOST_NAMES))}" for note in submission.missed + submission.skipped]
         files = [*_files("קובץ המטלה", assignment_file), *_files("ההגשה", submission), *_files("הפתרון לדוגמה", solution)]
         prompt = self.PROMPT.format(
@@ -142,6 +159,7 @@ class SubmissionReviewer:
             submission=text or "(ריק)",
             not_sent=self.NOT_SENT.format(parts="\n".join(not_sent)) if not_sent else "",
             measured=self._measured(submission),
+            process="" if not about_process else self.PROCESS if seen is not submission else self.NO_HISTORY,
             hidden=self.HIDDEN if HIDDEN_ID in text else "",
             pair=self.PAIR if pair else "",
         )
@@ -152,12 +170,11 @@ class SubmissionReviewer:
             grade = max(0, min(100, int(round(float(data["grade"])))))
         except (KeyError, IndexError, TypeError, ValueError):  # not a zero: the submission waits for another check
             raise LLMError("ה-AI לא החזיר ציון תקין")
-        places = Places(submission)
-        deductions = self._deductions(data.get("deductions"), places)[:MAX_DEDUCTIONS]
+        deductions = self._deductions(data.get("deductions"), Places(submission))[:MAX_DEDUCTIONS]  # a place is only in a real file
         return Review(grade, str(data.get("reason") or "").strip(), str(data.get("feedback") or "").strip(),
                       str(data.get("summary") or "").strip(), bool(data.get("off_topic")),
                       tuple(fit_deductions(deductions, 100 - grade)),
-                      self._alert(submission, data.get("tricks"), places), self.provider.weak, self._checks(data.get("checks")))
+                      self._alert(seen, data.get("tricks"), Places(seen)), self.provider.weak, self._checks(data.get("checks")))
 
     @staticmethod
     def _kind(submission: Document, repos: tuple[Repo, ...]) -> str:
@@ -218,6 +235,18 @@ def _shown(doc: Document) -> str:
     marks = {ATTACHED: " (מצורף כקובץ)", OUTLINE: " (רק שמות המחלקות והפונקציות)"}
     return "\n\n".join(hide_ids(f"=== {p.name}{marks.get(p.kind, '')} ===" + ("" if p.kind == ATTACHED else f"\n{p.text}"))
                        for p in doc.parts)
+
+
+_ABOUT_PROCESS = re.compile(
+    r"(?<![a-z])(?:commits?|issues?|pull[ -]?requests?)(?![a-z])|קומיט|אישי?ו(?:ז|ו?ים|אים)\b|אישיו\b|פול[ -]?ריקווסט|תהליך ה?(?:עבודה|פיתוח)", re.IGNORECASE)
+
+
+def with_history(doc: Document, histories: tuple[WorkHistory, ...]) -> Document:
+    """A copy of the submission, with one more part: how its projects were built. The same document if nothing is known."""
+    if not any(h.commits for h in histories):
+        return doc
+    facts = [(f"הפרויקט {h.repo}:\n" if len(histories) > 1 else "") + h.for_checker() for h in histories]
+    return replace(doc, parts=[*doc.parts, Part(HISTORY, "\n\n".join(facts), DOCUMENT)])
 
 
 def _files(title: str, doc: Document | None) -> list[Blob]:

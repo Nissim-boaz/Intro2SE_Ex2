@@ -22,7 +22,7 @@ flowchart TB
   SV --> BG
   BG --> W["ffmpeg, and faster-whisper as a backup (local)"]
   BG --> G["Gemini API: transcription, summaries, grading"]
-  SV --> GH["GitHub: public projects, as a ZIP"]
+  SV --> GH["GitHub: public projects as a ZIP, their commits and issues"]
   SV --> GA["Google ID token check"]
 ```
 
@@ -37,7 +37,7 @@ flowchart TB
 | Chat and polls | Messages, hiding anonymous senders, reactions, read receipts, polls | `services/chat.py`, `polls.py` |
 | Recordings | Upload in pieces, audio extraction, transcription in parts, summary, lesson feedback, background runner | `services/recordings.py`, `recording_uploads.py`, `long_transcription.py`, `transcription.py`, `llm.py` |
 | Assignments and grades | Assignments, submissions (also of pairs), grades, appeals, exams, weighted grades | `services/assignments.py`, `gradebook.py` |
-| Submitting code | Finding GitHub links in a document, downloading a project, showing the submitted files with line numbers | `services/submitting.py`, `github.py`, `submitted_files.py` |
+| Submitting code | Finding GitHub links in a document, downloading a project, how it was built (commits, added lines, issues), showing the submitted files with line numbers | `services/submitting.py`, `github.py`, `work_history.py`, `submitted_files.py` |
 | AI grading | Review of each submission by the requirements of the assignment, measuring the submitted code, class comparison, copy check, background runner | `services/ai_grading.py`, `ai_review.py`, `code_measures.py` |
 | Reading submissions | Text, Word, PowerPoint, PDF, pictures and notebooks; which files of a whole project the AI gets; a list of what wasn't read | `services/documents.py`, `projects.py` |
 | Requests | Requests from users to the admins | `services/requests.py` |
@@ -65,6 +65,7 @@ flowchart TB
 | A long recording is cut at quiet moments into parts of about five minutes, and each finished part is saved | Memory doesn't grow with the length, several parts run at once, and a restart continues instead of starting over |
 | A large file is uploaded in pieces of 8 MB, and the size of the file on the disk says how much arrived | A dropped connection costs one piece at most, and there is no counter that could disagree with the file |
 | Code from GitHub is downloaded once, when it is submitted | The grade is for what was submitted. Changes made later don't count, and a deleted project can still be checked |
+| The commits, the added lines and the issues of a project are shown to the lecturer as facts, and don't change the suggested grade unless the lecturer asked for it | Many small commits aren't better work, and two students can work together on one computer. Students who knew that commits are counted would only split their work into more of them |
 | The AI quotes the line that a deduction is about, and the server looks for the quote in the file | A model often gets line numbers wrong. This way a number that people see is always real, and if the quote isn't there only the file is shown |
 | The AI first writes a list of the requirements and where each one is met, and only then the deductions and the grade | When we asked for a grade right away, it praised a real submission and missed what it didn't include. The list also shows the lecturer what the grade is based on |
 | The lengths of functions, and how much there is of everything, are counted by our own code and given to the AI | A model can't count, so it called code with a function of 178 lines easy to read |

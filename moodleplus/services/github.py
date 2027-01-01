@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import http.client
 import io
+import json
 import re
 import struct
 import time
@@ -13,17 +14,21 @@ import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote, unquote, urlsplit
 
 from ..errors import ValidationError
 from .documents import pdf_pages, read_bytes, without_marks
+from .work_history import TEXT, Issue, WorkHistory, read_commits
 
-HOSTS = {"github.com", "codeload.github.com"}  # nothing else is ever contacted, whatever the student wrote
+HOSTS = {"github.com", "codeload.github.com", "api.github.com"}  # nothing else is ever contacted, whatever the student wrote
 MAX_BYTES = 100 * 1024 * 1024
 MAX_UNPACKED = 500 * 1024 * 1024
 SECONDS = 45            # for the whole download, while the student waits
+MOST_ISSUES = 100       # with the pull requests. GitHub doesn't give more in one answer
+MAX_ISSUES_ANSWER = 20 * 1024 * 1024
 SHORT_TEXT = 1_500      # characters. A page with names and a link is only the envelope of the code
 
 NO_ANSWER = "GitHub לא ענה כרגע. נסה שוב בעוד דקה, או הגש את הקוד כקובץ ZIP"
@@ -126,7 +131,7 @@ def _open(url: str, timeout: float):
 
 
 class GitHub:
-    """Downloads one version of a public project. The errors are in Hebrew, ready for the student."""
+    """Downloads one version of a public project, and reads how it was built. The errors are in Hebrew, ready for the student."""
 
     def __init__(self, opener=None, max_bytes: int = MAX_BYTES, seconds: float = SECONDS, clock=time.monotonic):
         self.open = opener or _open
@@ -153,6 +158,34 @@ class GitHub:
         if link.kind == "commit":
             return [(parts[0], "")]
         return [("/".join(parts[:i]), "/".join(parts[i:])) for i in range(1, min(len(parts), 4) + 1)]
+
+    def history(self, repo: Repo, until: float) -> WorkHistory:
+        """How the project was built, up to the submitted version and time. Empty if GitHub didn't answer: this is extra
+        information, so a submission doesn't fail because of it."""
+        commits, more = read_commits(f"https://github.com/{repo.name}.git", repo.commit, repo.path) or ((), False)
+        return WorkHistory(repo.title, commits, more, **self._issues(repo.name, until))
+
+    def _issues(self, name: str, until: float) -> dict:
+        """The last issues and pull requests that were opened until then, as the fields of WorkHistory. Empty if GitHub
+        didn't tell: without an account it answers 60 questions like this in an hour."""
+        def passed(text: str | None) -> bool:
+            return bool(text) and datetime.fromisoformat(text).timestamp() <= until
+
+        try:
+            with self.open(f"https://api.github.com/repos/{name}/issues?state=all&per_page={MOST_ISSUES}", timeout=10) as answer:
+                items = json.loads(answer.read(MAX_ISSUES_ANSWER))
+            issues, pulls = [], []
+            for i in items:
+                if passed(i["created_at"]):
+                    pull = i.get("pull_request")
+                    done = passed(pull.get("merged_at") if pull else i["closed_at"])
+                    title = " ".join(str(i["title"]).split())[:TEXT]
+                    (pulls if pull else issues).append(Issue(int(i["number"]), title, datetime.fromisoformat(i["created_at"]).timestamp(), done))
+            return {"issues": tuple(issues), "pulls": tuple(pulls), "knows_issues": True, "more_issues": len(items) >= MOST_ISSUES}
+        except urllib.error.HTTPError as err:
+            return {"knows_issues": err.code == 410}  # 410: the issues of this project are turned off, so there are none
+        except (OSError, http.client.HTTPException, ValueError, TypeError, KeyError, AttributeError):
+            return {}
 
     def _download(self, link: RepoLink, version: str, deadline: float) -> bytes | None:
         """The ZIP of one version, or None if there is no such project or version."""

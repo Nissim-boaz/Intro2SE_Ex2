@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_search.html" import search_field %}
 {% from "assignments/_code.html" import versions %}
+{% from "assignments/_work.html" import work_panel with context %}
 {% set back_url = url_for('assignments.show', assignment_id=a.id) ~ ('#sub-%d' % sub.id if can_manage else '#my-submission') %}{% set back_label = a.title %}
 {% block title %}{{ name or 'קבצים' }} · {{ a.title }}{% endblock %}
 {% block content %}
@@ -16,6 +17,7 @@
     </div>
   </header>
   {% if sub.repos %}<div class="sub-file">{{ versions(sub.repos, now) }}</div>{% endif %}
+  {% if sub.repos and can_manage %}{{ work_panel(sub, now) }}{% endif %}
 
   <div class="code-page">
     <details class="panel code-files fold" open>
@@ -37,7 +39,7 @@
       {% if lines %}
       <h2 dir="ltr">{{ name }}</h2>
       {% if cut %}<p class="note-warn">הקובץ ארוך, ולכן מוצגת כאן רק ההתחלה שלו.</p>{% endif %}
-      <pre class="code-view" dir="ltr">{% for line in lines %}<span class="code-line{% if notes[loop.index] %} has-note{% endif %}" id="L{{ loop.index }}"><a href="#L{{ loop.index }}">{{ loop.index }}</a><code{% if is_prose %} dir="auto"{% endif %}>{{ line }}</code></span>{% for d in notes[loop.index] %}<span class="code-note" dir="rtl"><b dir="ltr">−{{ d.points|grade }}</b> {{ d.reason|formulas }}</span>{% endfor %}{% endfor %}</pre>
+      <pre class="code-view" dir="ltr" tabindex="0" role="region" aria-label="התוכן של {{ name }}">{% for line in lines %}<span class="code-line{% if notes[loop.index] %} has-note{% endif %}" id="L{{ loop.index }}"><a href="#L{{ loop.index }}">{{ loop.index }}</a><code{% if is_prose %} dir="auto"{% endif %}>{{ line }}</code></span>{% for d in notes[loop.index] %}<span class="code-note" dir="rtl"><b dir="ltr">−{{ d.points|grade }}</b> {{ d.reason|formulas }}</span>{% endfor %}{% endfor %}</pre>
       {% else %}
       <p class="muted small">בחר קובץ מהרשימה.</p>
       {% endif %}

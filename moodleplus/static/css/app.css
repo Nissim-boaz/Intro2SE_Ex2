@@ -641,6 +641,7 @@ dialog.dialog-compact { width: min(340px, calc(100vw - 32px)); }
 .anon-note { font-size: 12.5px; color: var(--warn); background: var(--warn-soft); padding: 6px 10px; border-radius: 10px; }
 
 .switch { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 500; font-size: 14px; width: fit-content; }
+.switch-field { display: grid; gap: 6px; }  /* a switch and a line that explains it */
 .switch input { position: absolute; opacity: 0; }
 .switch-track { position: relative; width: 40px; height: 24px; border-radius: 999px; background: var(--line); transition: background .18s; flex: none; }
 .switch-track::after { content: ""; position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .18s var(--ease); }
@@ -1734,6 +1735,29 @@ html.chat-sheet-open, html.chat-sheet-open body { overflow: hidden; }
 .link-box > summary { cursor: pointer; width: fit-content; color: var(--brand); font-size: var(--fs-sm); font-weight: 500; }
 .link-box[open] > summary { margin-bottom: 10px; }
 .link-box .stack { gap: 10px; }
+/* how a project was built. Facts for the lecturer and not a grade, so only what is special has a colour */
+#work { scroll-margin-top: 76px; }
+.work-line, .grade-box .work-remark { margin-bottom: 10px; }
+.work { display: grid; gap: 16px; min-width: 0; }
+.work + .work { padding-top: 16px; border-top: 1px solid var(--line); }
+.facts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 0; }
+.facts > div { display: flex; flex-direction: column-reverse; }
+.facts dt { font-size: var(--fs-xs); color: var(--ink-2); }
+.facts dd { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.strip { display: grid; gap: 6px; margin: 0; width: min(100%, max(240px, calc(var(--bars) * 26px))); }
+.strip-bars { display: flex; height: 64px; border-bottom: 1px solid var(--line); }
+.strip-bars span { flex: 1; min-width: 0; display: flex; align-items: flex-end; justify-content: center; padding-inline: 1px; }
+.strip-bars span:hover { background: var(--fill); }
+.strip-bars i { width: 100%; max-width: 24px; min-height: 3px; border-radius: 4px 4px 0 0; background: var(--brand); }
+.strip-ends { display: flex; justify-content: space-between; gap: 12px; }
+.work-people { width: fit-content; max-width: 100%; border-collapse: collapse; }
+.work-people th { font-size: var(--fs-xs); font-weight: 400; color: var(--ink-2); }
+.work-people th, .work-people td { padding: 5px 0; padding-inline-end: 28px; font-variant-numeric: tabular-nums; }
+.work-people td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.work-list > summary { cursor: pointer; width: fit-content; color: var(--brand); font-size: var(--fs-sm); font-weight: 500; }
+.work-list ul { list-style: none; margin-block: 8px 0; padding-block: 0; max-height: 320px; }
+.work-list li { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0 16px; padding: 7px 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.work-list li + li { border-top: 1px solid var(--line); }
 .code-page { display: grid; gap: 16px; }
 .code-page > * { min-width: 0; }
 .code-files .list-search { margin: 10px 0; }
@@ -1742,8 +1766,11 @@ html.chat-sheet-open, html.chat-sheet-open body { overflow: hidden; }
 .code-files li a:hover { background: var(--fill); text-decoration: none; }
 .code-files li a[aria-current] { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
 .code-panel h2 { margin-bottom: 12px; font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; }
-.code-view { margin: 0; overflow-x: auto; font: 13px/1.65 ui-monospace, "Cascadia Code", Consolas, Menlo, monospace; font-variant-ligatures: none; tab-size: 4; }
-.code-line { display: flex; width: max-content; min-width: 100%; scroll-margin-top: 90px; }
+/* a long file scrolls inside its own box, so the page stays short. Scrolling goes on to the page at the end of the file */
+.code-view { margin: 0; max-height: max(320px, calc(100vh - 210px)); overflow: auto; scrollbar-width: thin; scroll-padding-top: 40px; font: 13px/1.65 ui-monospace, "Cascadia Code", Consolas, Menlo, monospace; font-variant-ligatures: none; tab-size: 4; }
+.code-line { display: flex; width: max-content; min-width: 100%; }
+/* a link to a line: the box stops below the top bar with the name of the file still in view, and the line is near its top */
+html:has(.code-line:target) { scroll-padding-top: 170px; }
 .code-line > a {
   flex: none; width: 52px; padding-right: 14px; text-align: right; color: var(--ink-3); user-select: none;
   font-variant-numeric: tabular-nums;

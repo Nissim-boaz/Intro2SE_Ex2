@@ -1,16 +1,19 @@
 """What happens when a student presses "הגש": find the code that they hand in, download its exact version from GitHub,
-and save it all as one submission.
+read how it was built (the commits and the issues, for the lecturer), and save it all as one submission.
 
-Students usually hand in a Word or PDF file with their names and a link, so the link is looked for inside the file too."""
+Students usually hand in a Word or PDF file with their names and a link, so the link is looked for inside the file too.
+All this is only for assignments in which the lecturer allowed code from GitHub. In the others only a file is handed in."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..errors import ValidationError
 from ..models import User
 from .assignments import Assignment, AssignmentService, Code, Submission
 from .documents import MAX_DOCUMENT
-from .github import GitHub, RepoLink, find_links, links_in_document, pack
+from .github import GitHub, Repo, RepoLink, find_links, links_in_document, pack
+from .work_history import WorkHistory
 
 MAX_PROJECTS = 3  # in one submission
 
@@ -29,21 +32,26 @@ class SubmittingService:
             submitting again: a file that isn't replaced stays, and the code is downloaded again
             a link in the form: its code must open, otherwise nothing is saved
             no link in the form: look for one inside the file. If it doesn't open, the file is saved without the code
+            an assignment without code from GitHub: only a file, and a link inside it is only a link
         """
         assignment = self.assignments.get(assignment_id)
         closed = self.assignments.closed_reason(assignment, student.id)
         if closed:
             raise ValidationError(closed)
+        if link.strip() and not assignment.allow_github:
+            raise ValidationError("במטלה הזו מגישים רק קובץ, בלי קישור ל-GitHub")
         before = self.assignments.submission_of(assignment_id, student.id)
         keep_file = bool(before and before.file_path and not file_name and not remove_file)
-        something_new = file_name or link.strip() or (before and (before.repos or before.partner_id != partner_id))
+        update_code = before and before.repos and assignment.allow_github
+        something_new = file_name or link.strip() or update_code or (before and before.partner_id != partner_id)
         if keep_file and not something_new:
-            raise ValidationError("לא בחרת קובץ חדש ולא כתבת קישור, ולכן ההגשה נשארה כמו שהיא")
+            no_link = " ולא כתבת קישור" if assignment.allow_github else ""
+            raise ValidationError(f"לא בחרת קובץ חדש{no_link}, ולכן ההגשה נשארה כמו שהיא")
 
-        notes: list[str] = []
+        code, notes = None, []
         if link.strip():
             code = self._from_form(link)
-        else:
+        elif assignment.allow_github:
             name, data = self._document(before if keep_file else None, file_name, upload)
             code = self._from_document(assignment, name, data, notes)
         sub = self.assignments.submit(assignment_id, student, file_name, upload, code, partner_id, keep_file)
@@ -81,7 +89,21 @@ class SubmittingService:
 
     def _download(self, links: list[RepoLink], typed: str) -> Code:
         snapshots = [self.github.fetch(link) for link in links]
-        return Code(typed, tuple(s.repo for s in snapshots), pack(snapshots))
+        repos = tuple(s.repo for s in snapshots)
+        return Code(typed, repos, pack(snapshots), self._histories(repos, self.assignments.clock()))
+
+    def _histories(self, repos: tuple[Repo, ...], until: float) -> tuple[WorkHistory, ...]:
+        """How each project was built, until then. All at once, because the student waits."""
+        with ThreadPoolExecutor(MAX_PROJECTS) as pool:
+            return tuple(pool.map(lambda repo: self.github.history(repo, until), repos))
+
+    def read_history(self, submission_id: int) -> Submission:
+        """Ask GitHub again how the submitted projects were built: for work from before this was saved, or when GitHub
+        didn't answer. What it told before stays."""
+        sub = self.assignments.get_submission(submission_id)
+        now = self._histories(sub.repos, sub.submitted_at)
+        self.assignments.save_history(sub, tuple(h.filled_from(before) for h, before in zip(now, sub.history or now)))
+        return self.assignments.get_submission(submission_id)
 
     def _document(self, kept: Submission | None, file_name: str, upload) -> tuple[str, bytes]:
         """The name and the content of the submitted file: the new one, or the one that stays from before. Empty if there

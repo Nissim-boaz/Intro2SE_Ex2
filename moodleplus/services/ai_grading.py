@@ -185,7 +185,7 @@ class AIGradingService:
         try:
             if not doc.readable:
                 raise LLMError(doc.error or "לא הצלחתי לקרוא את הקובץ")
-            r = reviewer.review(a, a.ai_guidelines, solution, doc, questions, sub.repos, pair=len(rows) > 1)
+            r = reviewer.review(a, a.ai_guidelines, solution, doc, questions, sub.repos, pair=len(rows) > 1, history=sub.history)
         except Exception as err:  # one submission that can't be checked doesn't stop the others
             problem = str(err)[:300]
             if not isinstance(err, LLMError):
