@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "timetable/_kind.html" import kind_field with context %}
+{% block title %}שעות · Moodle+{% endblock %}
+{% set place_hint = "בניין 3, חדר 12" %}
+{% macro line(m) %}{{ m.kind_label }}, יום {{ m.day_name }} {{ m.hours }}{% if m.place %}, {{ m.place }}{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div><h1>ניהול</h1></div>
+</div>
+{% set active = 'hours' %}{% include "admin/_nav.html" %}
+
+<section class="panel">
+  <h2>בקשות לשינוי שעות</h2>
+  {% if requests %}
+  <ul class="list tt-requests">
+    {% for r in requests %}
+    <li>
+      <div class="grow">
+        <div class="title">{{ r.course_name }}</div>
+        {% if r.action == 'change' %}
+        <div class="small muted">עכשיו: {{ line(r.meeting) }}</div>
+        <div class="small">מבוקש: {{ line(r.wanted) }}</div>
+        {% else %}<div class="small">{{ r.action_label }}: {{ line(r.wanted) }}</div>{% endif %}
+        <div class="xsmall muted">ביקש: {{ r.by_name }}</div>
+      </div>
+      <div class="tt-decide">
+        <form method="post" action="{{ url_for('timetable.approve', request_id=r.id) }}" data-once><button class="btn btn-sm">אשר</button></form>
+        {% if r.action != 'delete' %}<button class="btn btn-quiet btn-sm" type="button" data-open-dialog="edit-{{ r.id }}">ערוך ואשר</button>{% endif %}
+        <button class="btn btn-quiet btn-sm" type="button" data-open-dialog="reject-{{ r.id }}">דחה</button>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty"><strong>אין בקשות שמחכות</strong>כשמרצה יבקש לשנות את שעות הקורס, הבקשה תופיע כאן. את השעות עצמן אפשר לערוך בעמוד של כל קורס.</div>
+  {% endif %}
+</section>
+
+{% for r in requests %}{% set m = r.wanted %}
+{% if r.action != 'delete' %}
+<dialog id="edit-{{ r.id }}">
+  <form method="post" action="{{ url_for('timetable.approve', request_id=r.id) }}" class="dialog-body" data-once>
+    <h2>{{ r.course_name }}</h2>
+    <input type="hidden" name="edited" value="1">
+    {{ kind_field(m.kind) }}
+    {% include "timetable/_fields.html" %}
+    <div class="dialog-actions">
+      <button class="btn btn-quiet" type="button" data-close-dialog>ביטול</button>
+      <button class="btn">שמור ואשר</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+<dialog id="reject-{{ r.id }}" class="dialog-compact">
+  <form method="post" action="{{ url_for('timetable.reject', request_id=r.id) }}" class="dialog-body" data-once>
+    <h2>דחיית הבקשה</h2>
+    <label>סיבה (לא חובה)<input type="text" name="answer" maxlength="300"></label>
+    <div class="dialog-actions">
+      <button class="btn btn-quiet" type="button" data-close-dialog>ביטול</button>
+      <button class="btn">דחה</button>
+    </div>
+  </form>
+</dialog>
+{% endfor %}
+{% endblock %}

@@ -1,8 +1,9 @@
 // Course chat: polling every 2.5s, bubbles, reply-with-quote, reactions, polls,
-// delete-own-message and read receipts (WhatsApp-style ticks).
+// delete-own-message, choosing several messages and read receipts (WhatsApp-style ticks). Pictures, videos and
+// documents are in chat_files.js.
 //
-// Desktop: hovering a message shows two small buttons beside it: ☺ opens the emoji row,
-//          ⌄ opens the menu (reply / message info / delete). Nothing opens by hover alone.
+// Desktop: hovering a message shows ☺ beside it, which opens the emoji row, and ⌄ in its corner, which opens the emoji
+//          row and the menu together. Nothing opens by hover alone.
 // Phone:   long-press opens both together.
 (function () {
   const root = document.getElementById("chat-root");
@@ -19,6 +20,8 @@
   const scroller = document.getElementById("chat-scroll");
   const list = document.getElementById("chat-list");
   const empty = document.getElementById("chat-empty");
+  const layer = document.getElementById("msg-layer");
+  const lifted = document.getElementById("msg-lifted");
   const pop = document.getElementById("msg-pop");
   const bar = document.getElementById("reaction-bar");
   const menu = document.getElementById("msg-menu");
@@ -26,6 +29,7 @@
   const input = document.getElementById("chat-input");
   const status = document.getElementById("chat-status");
   const esc = Model.escape;
+  const files = Model.chatFiles;
 
   const messages = new Map(); // id -> message
   let receipts = { audience: 0, read: {} };
@@ -121,20 +125,22 @@
     const quote = m.reply_to
       ? `<button type="button" class="quote" data-jump="${m.reply_to.id}"><strong>${esc(m.reply_to.sender_name)}</strong><span>${esc(m.reply_to.body)}</span></button>`
       : "";
-    const body = m.poll ? renderPoll(m.poll) : `<div class="text" dir="auto">${esc(m.body)}</div>`;
+    const text = m.body ? `<div class="text" dir="auto">${esc(m.body)}</div>` : "";
+    const body = m.poll ? renderPoll(m.poll) : files.html(m) + text;
+    const kind = m.poll ? " has-poll" : m.files.some((f) => f.image) ? " has-photos" : "";
     const r = m.reactions;
     const summary = r.summary.length
       ? `<button type="button" class="reactions" data-who="${m.id}" aria-label="מי הגיב">${r.summary.map(([e, n]) => `<span>${e}${n > 1 ? ` ${n}` : ""}</span>`).join("")}</button>`
       : "";
-    return `<div class="msg ${m.mine ? "mine" : "theirs"}${m.poll ? " has-poll" : ""}" id="msg-${m.id}" data-id="${m.id}">
+    return `<div class="msg ${m.mine ? "mine" : "theirs"}${kind}" id="msg-${m.id}" data-id="${m.id}">
         <div class="bubble" tabindex="0">
           ${who}${quote}${body}${meta}
           <span class="msg-tools">
             <button type="button" class="msg-tool" data-open="react" aria-label="הוסף תגובה">☺</button>
-            <button type="button" class="msg-tool" data-open="menu" aria-label="אפשרויות">
-              <svg viewBox="0 0 12 8" width="11" height="8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </button>
           </span>
+          <button type="button" class="msg-arrow" data-open="menu" aria-label="אפשרויות">
+            <svg viewBox="0 0 12 8" width="12" height="9" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
         ${summary}
       </div>`;
@@ -145,11 +151,23 @@
     messages.set(m.id, m);
     const html = renderMessage(m);
     const existing = document.getElementById("msg-" + m.id);
-    if (existing) { existing.outerHTML = html; return; }
+    if (existing) { existing.outerHTML = html; restoreState(m); return; }
     // keep id order: older messages loaded for a search result go to the right place
     const after = [...list.querySelectorAll(".msg")].find((el) => Number(el.dataset.id) > m.id);
     if (after) after.insertAdjacentHTML("beforebegin", html);
     else list.insertAdjacentHTML("beforeend", html);
+  }
+
+  // A message that was drawn again keeps its place in the selection, or under the open menu.
+  function restoreState(m) {
+    const el = document.getElementById("msg-" + m.id);
+    if (m.deleted) {
+      if (popFor === m.id) closePop();
+      if (picked.delete(m.id)) syncPicked();
+      return;
+    }
+    el.classList.toggle("picked", picked.has(m.id));
+    el.classList.toggle("lifted", liftedId === m.id);
   }
 
   // ---------- day separators: היום / אתמול / weekday / full date, like WhatsApp ----------
@@ -279,13 +297,14 @@
     // a scrollbar only once the message really is taller than the box
     input.style.overflowY = input.scrollHeight > 140 ? "auto" : "hidden";
     // the send button wakes up only when there is something to send
-    const ready = input.value.trim().length > 0;
+    const ready = input.value.trim().length > 0 || files.count() > 0;
     if (ready !== sendBtn.classList.contains("ready")) {
       sendBtn.classList.toggle("ready", ready);
       sendBtn.disabled = !ready;
     }
   }
   input.addEventListener("input", autosize);
+  files.onChange(autosize);
 
   // ---------- emoji keyboard ----------
   const EMOJI = [
@@ -390,7 +409,7 @@
     box.hidden = !m;
     if (m) {
       document.getElementById("reply-name").textContent = m.mine ? "אתה" : m.sender_name;
-      document.getElementById("reply-body").textContent = m.poll ? "סקר: " + m.poll.question : m.body;
+      document.getElementById("reply-body").textContent = m.poll ? "סקר: " + m.poll.question : m.body || m.files_label;
       input.focus();
     }
   }
@@ -399,11 +418,16 @@
   document.getElementById("composer").addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    const withFiles = files.count() > 0;
+    if (!text && !withFiles) return;
+    if (sendBtn.classList.contains("sending")) return; // files take a while: Enter again must not send them twice
     sendBtn.disabled = true;
     sendBtn.classList.add("sending");
+    input.readOnly = withFiles;
+    const anonymous = !!(anon && anon.checked);
     try {
-      await Model.api(sendUrl, { json: { body: text, reply_to: replyTo, anonymous: !!(anon && anon.checked) } });
+      if (withFiles) await files.send(sendUrl, { body: text, reply_to: replyTo || "", anonymous: anonymous ? "1" : "" });
+      else await Model.api(sendUrl, { json: { body: text, reply_to: replyTo, anonymous } });
       input.value = "";
       caret = 0;
       closePanel();
@@ -414,12 +438,12 @@
       Model.toast(err.message, "error");
     } finally {
       sendBtn.classList.remove("sending");
+      input.readOnly = false;
       autosize();
       input.focus();
     }
   });
 
-  // ---------- popover: emoji row and/or menu ----------
   // ---------- reactions: the six you used most recently, plus "+" for any emoji ----------
   const DEFAULT_REACTIONS = ["👍", "❤️", "😂", "👎", "😢", "🙏"];
   const RECENT_REACT_KEY = "moodleplus.recentReactions";
@@ -548,66 +572,231 @@
     else openReactPicker(id, anchorEl, done);
   }
 
-  // Open the popover over a message: the emoji row, the menu, or both.
+  // ---------- a chosen message: it rises over the blurred chat, with the emoji row above it and the menu under it ----------
+  const GROW = 1.04;
+  let liftedId = null;  // the message whose copy is up now. It stays a moment after popFor is empty, until it lands
+  let landing = null;
+  const label = (action, text) => { menu.querySelector(`[data-action="${action}"] span`).textContent = text; };
+
   function openPop(msgEl, { react, menuOpen }) {
     const m = messages.get(Number(msgEl.dataset.id));
-    if (!m || m.deleted) return;
-    popFor = m.id;
+    if (!m || m.deleted || selecting) return;
+    land();
+    popFor = liftedId = m.id;
     bar.hidden = !react;
     menu.hidden = !menuOpen;
     confirmBox.hidden = true;
     renderBar(m.reactions.mine);
+    menu.querySelector('[data-action="copy"]').hidden = !textOf(m);
     menu.querySelector('[data-action="info"]').hidden = !m.mine;
-    const pinItem = menu.querySelector('[data-action="pin"]');
-    pinItem.hidden = root.dataset.canPin !== "1";
-    pinItem.textContent = m.pinned ? "בטל נעיצה" : "נעץ הודעה";
-    menu.querySelector('[data-action="star"]').textContent = m.starred ? "הסר כוכב" : "סמן בכוכב";
+    menu.querySelector('[data-action="pin"]').hidden = root.dataset.canPin !== "1";
+    label("pin", m.pinned ? "בטל נעיצה" : "נעץ הודעה");
+    label("star", m.starred ? "הסר כוכב" : "סמן בכוכב");
     menu.querySelector('[data-action="delete"]').hidden = !m.can_delete;
-    pop.hidden = false;
-    msgEl.classList.add("active");
+    if (isPhone) input.blur();  // the phone's keyboard would leave no room
+
+    const copy = msgEl.cloneNode(true);
+    copy.removeAttribute("id");
+    copy.classList.remove("flash", "holding");
+    copy.querySelectorAll(".msg-tools, .msg-arrow, .swipe-hint").forEach((el) => el.remove());
+    copy.querySelectorAll("button, a, .bubble").forEach((el) => { el.tabIndex = -1; });
+    lifted.replaceChildren(copy);
+    layer.classList.toggle("of-mine", m.mine);
+    layer.hidden = false;
+    msgEl.classList.add("active", "lifted");
     placePop();
+    void layer.offsetWidth;  // the start of the movement is drawn before its end is set
+    layer.classList.add("on");
   }
-  // Position the popover next to the message, inside the screen.
+  // Put the copy over the message, and the row and the menu around it. When there isn't enough room the copy moves up
+  // or down, and a very long message is cut.
   function placePop() {
-    // look the message up again: polling may have re-rendered it since the popover opened
     const msgEl = popFor === null ? null : document.getElementById("msg-" + popFor);
     if (!msgEl) return;
-    const bubble = msgEl.querySelector(".bubble").getBoundingClientRect();
-    const host = root.getBoundingClientRect();
-    const h = pop.offsetHeight;
-    let top = bubble.top - host.top - h - 6;
-    if (top < 4) top = bubble.bottom - host.top + 6; // not enough room above: open below
-    pop.style.top = Math.max(4, top) + "px";
-    const isMine = msgEl.classList.contains("mine");
-    pop.style.left = isMine ? "12px" : "auto";
-    pop.style.right = isMine ? "auto" : "12px";
-    pop.classList.toggle("align-left", isMine);
+    const from = msgEl.getBoundingClientRect();
+    const width = window.innerWidth, height = window.innerHeight;
+    const edge = 10, gap = 8;
+    const below = [menu, confirmBox].find((el) => !el.hidden);
+    const above = bar.hidden ? 0 : bar.offsetHeight + gap;
+    const under = below ? below.offsetHeight + gap : 0;
+    const room = height - 2 * edge - above - under;
+    const shown = Math.min(from.height, Math.max(56, room / GROW));
+    const top = Math.max(edge + above, Math.min(from.top, height - edge - under - shown * GROW));
+    lifted.classList.toggle("cut", shown < from.height - 1);
+    Object.assign(lifted.style, { left: from.left + "px", top: from.top + "px", width: from.width + "px", height: shown + "px" });
+    lifted.style.setProperty("--move", top - from.top + "px");
+    const mine = layer.classList.contains("of-mine");
+    const side = (el) => {
+      const x = mine ? from.left : from.right - el.offsetWidth;
+      el.style.left = Math.max(8, Math.min(x, width - el.offsetWidth - 8)) + "px";
+    };
+    if (!bar.hidden) { side(bar); bar.style.top = top - above + "px"; }
+    if (below) { side(below); below.style.top = top + shown * GROW + gap + "px"; }
   }
-  // Close the popover.
+  // Close it: the copy goes back to its place, and then the message itself shows again.
   function closePop() {
-    pop.hidden = true;
-    list.querySelectorAll(".msg.active").forEach((el) => el.classList.remove("active"));
+    if (popFor === null) return;
+    const msgEl = document.getElementById("msg-" + popFor);
+    if (pop.contains(document.activeElement)) msgEl?.querySelector(".bubble")?.focus({ preventScroll: true });
     popFor = null;
+    layer.classList.remove("on");
+    landing = setTimeout(land, 220);
   }
+  function land() {
+    clearTimeout(landing);
+    layer.hidden = true;
+    layer.classList.remove("on");
+    lifted.replaceChildren();
+    popFor = liftedId = null;
+    list.querySelectorAll(".msg.active, .msg.lifted").forEach((el) => el.classList.remove("active", "lifted"));
+  }
+  window.addEventListener("resize", placePop);  // a phone that turned, or a keyboard that closed
+  layer.addEventListener("touchstart", () => { pressed = false; }, { passive: true });
+  layer.addEventListener("contextmenu", (e) => e.preventDefault());
+  pop.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const buttons = [...pop.querySelectorAll("button")].filter((b) => !b.closest("[hidden]"));
+    const at = buttons.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1);
+    buttons[(at + buttons.length) % buttons.length].focus();
+  });
+
+  // ---------- copying ----------
+  // The words of a message: its text, or a poll's question and answers. Empty when it has only files.
+  const textOf = (m) => (m.poll ? [m.poll.question, ...m.poll.options.map((o) => "- " + o.text)].join("\n") : m.body);
+  async function copyText(text, done) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_) {  // an old browser, or one that doesn't allow it
+      const box = document.createElement("textarea");
+      box.value = text;
+      box.className = "native-emoji";
+      document.body.append(box);
+      box.select();
+      const copied = document.execCommand?.("copy");
+      box.remove();
+      if (!copied) return Model.toast("הדפדפן לא אפשר להעתיק", "error");
+    }
+    Model.toast(done);
+  }
+
+  // ---------- choosing several messages: copy, star or delete them together ----------
+  const selectBar = document.getElementById("select-bar");
+  const selectActions = document.getElementById("select-actions");
+  const selectConfirm = document.getElementById("select-confirm");
+  const selectCount = document.getElementById("select-count");
+  const selectButton = (name) => selectBar.querySelector(`[data-select="${name}"]`);
+  const picked = new Set();
+  let selecting = false;
+  const pickedMessages = () => [...picked].sort((a, b) => a - b).map((id) => messages.get(id));
+  const howMany = (n) => (n === 1 ? "הודעה אחת" : `${n} הודעות`);
+
+  // Start choosing, with one message already chosen, or stop with null.
+  function setSelecting(id) {
+    selecting = id !== null;
+    picked.clear();
+    if (selecting) { picked.add(id); closePanel(); }
+    root.classList.toggle("selecting", selecting);
+    selectBar.hidden = !selecting;
+    syncPicked();
+  }
+  function askDelete(on) {
+    selectActions.hidden = on;
+    selectConfirm.hidden = !on;
+    if (on) selectCount.textContent = picked.size === 1 ? "למחוק את ההודעה אצל כולם?" : `למחוק ${howMany(picked.size)} אצל כולם?`;
+  }
+  // Show what is chosen now. A button that fits none of it is off.
+  function syncPicked() {
+    list.querySelectorAll(".msg").forEach((el) => el.classList.toggle("picked", picked.has(Number(el.dataset.id))));
+    const chosen = pickedMessages();
+    askDelete(false);
+    selectCount.textContent = !chosen.length ? "בחר הודעות" : chosen.length === 1 ? "נבחרה הודעה אחת" : `נבחרו ${howMany(chosen.length)}`;
+    selectButton("copy").disabled = !chosen.some(textOf);
+    selectButton("star").disabled = selectButton("delete").disabled = !chosen.length;
+    const starName = chosen.length && chosen.every((m) => m.starred) ? "הסר כוכב" : "סמן בכוכב";
+    selectButton("star").title = starName;
+    selectButton("star").setAttribute("aria-label", starName);
+  }
+  // While choosing, a tap anywhere on a message only chooses it: no pictures, links or votes.
+  function pickInstead(e) {
+    if (!selecting) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = e.target.closest(".msg:not(.deleted)");
+    if (!el) return;
+    const id = Number(el.dataset.id);
+    if (!picked.delete(id)) picked.add(id);
+    syncPicked();
+  }
+  list.addEventListener("click", pickInstead, true);
+  list.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") pickInstead(e); }, true);
+
+  // Run one request for each chosen message. What failed stays as it was, and the reason is shown.
+  async function forEachPicked(chosen, run, done) {
+    selectBar.inert = true;
+    let worked = 0;
+    try {
+      for (const m of chosen) { await run(m); worked += 1; }
+    } catch (err) { Model.toast(err.message, "error"); }
+    selectBar.inert = false;
+    setSelecting(null);
+    if (worked) Model.toast(done(worked));
+    await refresh();
+  }
+  selectBar.addEventListener("click", (e) => {
+    const action = e.target.closest("[data-select]")?.dataset.select;
+    const chosen = pickedMessages();
+    if (action === "cancel") setSelecting(null);
+    else if (action === "keep") syncPicked();
+    else if (action === "copy") {
+      const withText = chosen.filter(textOf);
+      const line = (m) => `[${new Date(m.created_at * 1000).toLocaleDateString("he-IL")}, ${fmtTime(m.created_at)}] ${m.anonymous ? "אנונימי" : m.sender_name}: ${textOf(m)}`;
+      const text = withText.length === 1 ? textOf(withText[0]) : withText.map(line).join("\n");
+      copyText(text, withText.length === 1 ? "ההודעה הועתקה" : `${howMany(withText.length)} הועתקו`);
+      setSelecting(null);
+    } else if (action === "star") {
+      const starred = !chosen.every((m) => m.starred);
+      forEachPicked(chosen.filter((m) => m.starred !== starred), async (m) => {
+        await Model.api(`/api/messages/${m.id}/star`, { json: { starred } });
+        m.starred = starred;
+        upsert(m);
+      }, (n) => (starred ? (n === 1 ? "ההודעה סומנה בכוכב" : `${howMany(n)} סומנו בכוכב`) : n === 1 ? "הכוכב הוסר" : "הכוכבים הוסרו"))
+        .then(() => { if (starredOpen) showStarred(); });
+    } else if (action === "delete") {
+      if (chosen.every((m) => m.can_delete)) askDelete(true);
+      else Model.toast("אפשר למחוק רק הודעות שלך");
+    } else if (action === "confirm") {
+      forEachPicked(chosen, (m) => Model.api(`/api/messages/${m.id}`, { method: "DELETE" }),
+        (n) => (n === 1 ? "ההודעה נמחקה" : `${howMany(n)} נמחקו`));
+    }
+  });
 
   // phone: long-press opens emoji row + menu together
   let pressTimer = null;
   let pressed = false;
   list.addEventListener("touchstart", (e) => {
     const msgEl = e.target.closest(".msg");
-    if (!msgEl || e.target.closest("button")) return;
+    if (!msgEl || selecting || e.target.closest("button:not(.photo)")) return;
     pressed = false;
+    msgEl.classList.add("holding");
     pressTimer = setTimeout(() => {
       pressed = true;
+      swipe = null;
       openPop(msgEl, { react: true, menuOpen: true });
       navigator.vibrate?.(10);
     }, 450);
   }, { passive: true });
   ["touchend", "touchmove", "touchcancel"].forEach((ev) =>
-    list.addEventListener(ev, () => clearTimeout(pressTimer), { passive: true }));
+    list.addEventListener(ev, () => {
+      clearTimeout(pressTimer);
+      list.querySelectorAll(".holding").forEach((el) => el.classList.remove("holding"));
+    }, { passive: true }));
   list.addEventListener("contextmenu", (e) => {
     const msgEl = e.target.closest(".msg");
-    if (msgEl && !msgEl.classList.contains("deleted")) { e.preventDefault(); openPop(msgEl, { react: true, menuOpen: true }); }
+    if (selecting) return e.preventDefault();
+    if (!msgEl || msgEl.classList.contains("deleted")) return;
+    e.preventDefault();
+    if (popFor === null) openPop(msgEl, { react: true, menuOpen: true });  // on Android this comes right after the long press
   });
 
   pop.addEventListener("click", async (e) => {
@@ -636,6 +825,10 @@
       await react(id, btn.dataset.emoji);
     } else if (btn.dataset.action === "reply") {
       setReply(m);
+    } else if (btn.dataset.action === "copy") {
+      copyText(textOf(m), "ההודעה הועתקה");
+    } else if (btn.dataset.action === "select") {
+      setSelecting(id);
     } else if (btn.dataset.action === "info") {
       showInfo(m);
     } else if (btn.dataset.action === "star") {
@@ -662,11 +855,14 @@
   });
 
   document.addEventListener("click", (e) => {
-    if (!pop.hidden && !pop.contains(e.target) && !e.target.closest("[data-open]") && !pressed) closePop();
+    if (popFor !== null && !pop.contains(e.target) && !e.target.closest("[data-open]") && !pressed) closePop();
     pressed = false;
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
-  scroller.addEventListener("scroll", closePop, { passive: true });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (popFor !== null) closePop();
+    else if (selecting && !document.querySelector("dialog[open]")) setSelecting(null);
+  });
 
   // "Message info": who read my message and when, and how many haven't yet.
   async function showInfo(m) {
@@ -674,7 +870,7 @@
       const d = await Model.api(`/api/messages/${m.id}/info`);
       document.getElementById("info-preview").innerHTML = m.poll
         ? `<strong>סקר:</strong> ${esc(m.poll.question)}`
-        : esc(m.body);
+        : esc(m.body || m.files_label);
       document.querySelector("#info-dialog .info-head .ticks").innerHTML = tickSvg("read-all");
       document.getElementById("info-count").textContent = d.read_by.length ? `(${d.read_by.length})` : "";
       document.getElementById("info-list").innerHTML = d.read_by.length
@@ -688,13 +884,20 @@
   }
 
   list.addEventListener("click", async (e) => {
+    const file = e.target.closest("[data-photo], .doc");
+    if (file) {
+      if (pressed) e.preventDefault(); // the end of a long press, which opened the menu of the message
+      else if (file.dataset.photo) files.view(messages.get(Number(file.closest(".msg").dataset.id)), Number(file.dataset.photo));
+      return;
+    }
+
     const opener = e.target.closest("[data-open]");
     if (opener) {
       const msgEl = opener.closest(".msg");
-      const wantMenu = opener.dataset.open === "menu";
-      const alreadyOpen = popFor === Number(msgEl.dataset.id) && (wantMenu ? !menu.hidden : !bar.hidden);
-      if (alreadyOpen) return closePop();
-      return openPop(msgEl, { react: !wantMenu, menuOpen: wantMenu });
+      const menuOpen = opener.dataset.open === "menu";
+      openPop(msgEl, { react: true, menuOpen });
+      if (menuOpen && e.detail === 0) menu.querySelector("button").focus();  // opened with the keyboard
+      return;
     }
 
     const jump = e.target.closest("[data-jump]");
@@ -1161,7 +1364,7 @@
     const h = (el) => (!el || el.hidden || getComputedStyle(el).display === "none" ? 0 : el.getBoundingClientRect().height);
     const measure = () => {
       const stick = nearBottom();
-      const bar = h(header), pin = h(pinnedBar), comp = h(composer), lock = h(lockedBar);
+      const bar = h(header), pin = h(pinnedBar), comp = h(composer) + h(selectBar), lock = h(lockedBar);
       page.style.setProperty("--bar-h", bar + "px");
       page.style.setProperty("--top-h", bar + pin + "px");
       page.style.setProperty("--composer-h", comp + "px");
@@ -1169,7 +1372,7 @@
       if (stick) scrollToBottom(false); // a taller input bar must not hide the newest message
     };
     const watch = new ResizeObserver(measure);
-    [header, pinnedBar, composer, lockedBar].forEach((el) => el && watch.observe(el));
+    [header, pinnedBar, composer, selectBar, lockedBar].forEach((el) => el && watch.observe(el));
     measure();
   }
 
@@ -1185,6 +1388,7 @@
         active = false;
         clearTimeout(timer);
         closePop();
+        if (selecting) setSelecting(null);
         closeSearch();
       }
     });
@@ -1208,7 +1412,7 @@
   list.addEventListener("touchstart", (e) => {
     const msgEl = e.target.closest(".msg");
     swipe = null;
-    if (!msgEl || msgEl.classList.contains("deleted") || e.touches.length > 1 || e.target.closest("button, a, input")) return;
+    if (!msgEl || selecting || msgEl.classList.contains("deleted") || e.touches.length > 1 || e.target.closest("button:not(.photo), a:not(.doc), input")) return;
     const t = e.touches[0];
     swipe = { el: msgEl, bubble: msgEl.querySelector(".bubble"), x: t.clientX, y: t.clientY, dir: 0, mode: null, ready: false, hint: null };
   }, { passive: true });

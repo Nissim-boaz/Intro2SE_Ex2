@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% from "assignments/_status.html" import student_status %}
+{% block title %}מערכת השעות שלי · Moodle+{% endblock %}
+{% set place_hint = "חדר הכושר" %}
+{# what is on the screen, so an action comes back to it #}
+{% set this_page %}<input type="hidden" name="view" value="{{ '' if page.view == 'week' else page.view }}"><input type="hidden" name="day" value="{{ page.anchor }}">{% endset %}
+{% set view = none if page.view == 'week' else page.view %}
+{% set one = {'day': 'היום', 'week': 'השבוע', 'month': 'החודש'}[page.view] %}
+{# the small button that takes one event to another calendar. timetable.js fills the window it opens #}
+{% macro to_calendar(kind, id, title) %}<button type="button" class="icon-btn" data-event="{{ url_for('timetable.event', kind=kind, item_id=id) }}" aria-label="הוסף את {{ title }} ליומן שלי" title="הוסף ליומן שלי"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 3.5v4M16 3.5v4M12 10.5v5.5M9.2 13.2h5.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>{% endmacro %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>מערכת השעות שלי</h1>
+    <nav class="tt-nav" aria-label="מעבר בין תאריכים">
+      <a class="icon-btn" href="{{ url_for('timetable.show', view=view, day=page.previous) }}" aria-label="{{ one }} הקודם" title="{{ one }} הקודם">
+        <svg viewBox="0 0 12 20" width="9" height="16" aria-hidden="true"><path d="M2 2l8 8-8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      <span class="tt-range">{{ page.label }}</span>
+      <a class="icon-btn" href="{{ url_for('timetable.show', view=view, day=page.next) }}" aria-label="{{ one }} הבא" title="{{ one }} הבא">
+        <svg viewBox="0 0 12 20" width="9" height="16" aria-hidden="true"><path d="M10 2 2 10l8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      {% if not page.is_current %}<a class="btn btn-quiet btn-sm" href="{{ url_for('timetable.show', view=view) }}">{{ {'day': 'להיום', 'week': 'לשבוע הזה', 'month': 'לחודש הזה'}[page.view] }}</a>{% endif %}
+    </nav>
+  </div>
+  <div class="tt-head-actions">
+    <a class="btn btn-quiet" href="{{ url_for('timetable.calendars') }}">יומנים אחרים</a>
+    <button class="btn btn-quiet" type="button" data-open-dialog="new-own">הוסף משהו משלך</button>
+  </div>
+</div>
+
+<nav class="tt-views" aria-label="תצוגה">
+  {% for key, name in (('day', 'יום'), ('week', 'שבוע'), ('month', 'חודש')) %}<a href="{{ url_for('timetable.show', view=key, day=page.anchor or none) }}"{% if key == page.view %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+</nav>
+
+{% if page.view == 'month' %}{% include "timetable/_month.html" %}
+{% elif page.is_empty %}
+<section class="panel empty">
+  <strong>{{ 'אין כלום ביום הזה' if page.view == 'day' else 'עוד אין שעות במערכת' if page.is_current else 'אין כלום בשבוע הזה' }}</strong>
+  {% if page.view == 'day' %}אפשר לעבור לשבוע או לחודש, או להוסיף משהו משלך.
+  {% elif user.role == 'student' %}כשיתווספו שעות לקורסים שלך, הן יופיעו כאן לבד, יחד עם מועדי ההגשה והמבחנים.
+  {% elif to_fill %}שעות שמוסיפים לקורס מופיעות כאן, ובמערכת של כל מי שבקורס.
+  <div class="tt-fill">{% for c in to_fill %}<a class="btn btn-quiet btn-sm" href="{{ url_for('timetable.course_hours', course_id=c.id) }}">{{ c.name }}</a>{% endfor %}</div>
+  {% else %}כשתשויך לקורס, השעות שלו יופיעו כאן.{% endif %}
+</section>
+{% else %}
+<div class="tt" style="--days:{{ page.days|length }};--hours:{{ page.hours|length }}">
+  <div class="tt-hours" aria-hidden="true">{% for h in page.hours %}<span>{{ h }}:00</span>{% endfor %}</div>
+  {% for day in page.days %}
+  <section class="tt-day{% if day.is_today %} is-today{% endif %}{% if not day.slots and not day.dues and not day.all_day %} is-free{% endif %}" style="--col:{{ loop.index + 1 }}" aria-labelledby="day-{{ loop.index }}">
+    <h2 class="tt-date" id="day-{{ loop.index }}"><a href="{{ url_for('timetable.show', view='day', day=day.date.isoformat()) }}">{{ day.name }} <span>{{ day.date.day }}.{{ day.date.month }}</span></a>{% if day.is_today %} <b class="pill">היום</b>{% endif %}</h2>
+    {% if day.dues or day.all_day %}
+    <ul class="tt-dues">
+      {% for m in day.all_day %}
+      <li class="is-own">
+        <button type="button" data-open-dialog="own-{{ m.id }}">
+          <strong>{{ m.title }}</strong>
+          <span>{{ [m.hours, m.place]|select|join(', ') }}</span>
+        </button>
+        <span class="tt-tools">{{ to_calendar('meeting', m.id, m.title) }}</span>
+      </li>
+      {% endfor %}
+      {% for d in day.dues %}
+      <li>
+        {% if d.assignment %}
+        <a href="{{ url_for('assignments.show', assignment_id=d.assignment.id) }}">
+          <strong>{{ d.assignment.title }}</strong>
+          <span>להגשה עד {{ d.hour }}</span>
+          <span>{{ d.course.name }}</span>
+          {% if user.role == 'student' %}{{ student_status(d.assignment, d.submission, now, d.zero) }}{% endif %}
+        </a>
+        <span class="tt-tools">{{ to_calendar('assignment', d.assignment.id, d.assignment.title) }}</span>
+        {% else %}
+        <a href="{{ url_for('courses.show', course_id=d.course.id) }}#assignments">
+          <strong>{{ d.exam.title }}</strong>
+          <span>{{ d.exam.kind_label }}</span>
+          <span>{{ d.course.name }}</span>
+        </a>
+        <span class="tt-tools">{{ to_calendar('exam', d.exam.id, d.exam.title) }}</span>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if day.is_today and not day.slots and not day.dues and not day.all_day %}<p class="tt-free small muted">אין היום כלום במערכת.</p>{% endif %}
+    <ul class="tt-slots">
+      {% for s in day.slots %}{% set m = s.meeting %}
+      <li class="tt-item{% if m.is_own %} is-own{% endif %}" style="--top:{{ s.top }};--len:{{ s.length }};--lane:{{ s.lane }};--lanes:{{ s.lanes }}" title="{{ [m.title, m.kind_label, m.hours, m.place]|select|join(', ') }}">
+        <span class="tt-time">{{ m.hours }}</span>
+        {% if m.is_own %}<button type="button" class="tt-name" data-open-dialog="own-{{ m.id }}">{{ m.title }}</button>
+        {% else %}<a class="tt-name" href="{{ url_for('courses.show', course_id=m.course_id) }}">{{ m.title }}</a>{% endif %}
+        {% if m.kind or m.place %}<span class="tt-where">{{ [m.kind_label, m.place]|select|join(', ') }}</span>{% endif %}
+        <span class="tt-tools">
+        {{ to_calendar('meeting', m.id, m.title) }}
+        {% if not m.is_own %}
+        <form method="post" action="{{ url_for('timetable.hide', meeting_id=m.id) }}">
+          {{ this_page }}<input type="hidden" name="hidden" value="1">
+          <button class="icon-btn" aria-label="הסתר את {{ m.title }} של יום {{ m.day_name }} מהמערכת שלי" title="הסתר מהמערכת שלי">
+            <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 4l16 16M9.9 5.6A9.6 9.6 0 0 1 12 5.4c5 0 8.5 4.3 9.5 6.6a13 13 0 0 1-2.9 3.9M6.3 7.3A13 13 0 0 0 2.5 12c1 2.3 4.5 6.6 9.5 6.6a9.5 9.5 0 0 0 4-.9M10 10.2a2.7 2.7 0 0 0 3.8 3.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </form>
+        {% endif %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if page.hidden %}
+<details class="panel fold tt-hidden">
+  <summary class="fold-head"><h2>מוסתר מהמערכת שלך <span class="muted" style="font-weight:500">{{ page.hidden|length }}</span></h2><span class="fold-chevron" aria-hidden="true"></span></summary>
+  <ul class="list fold-body">
+    {% for m in page.hidden %}
+    <li>
+      <div class="grow">
+        <div class="title">{{ m.title }}</div>
+        <div class="small muted">{{ m.kind_label }}, יום {{ m.day_name }} {{ m.hours }}{% if m.place %}, {{ m.place }}{% endif %}</div>
+      </div>
+      <form method="post" action="{{ url_for('timetable.hide', meeting_id=m.id) }}">
+        {{ this_page }}<input type="hidden" name="hidden" value="0">
+        <button class="btn btn-quiet btn-sm">החזר</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+
+<dialog id="new-own">
+  <form method="post" action="{{ url_for('timetable.add_own') }}" class="dialog-body" data-once>
+    <h2>הוספה למערכת</h2>
+    <p class="small muted">עבודה, אימון, חופשה או קורס שלא באתר. רק אתה רואה את זה.</p>
+    {{ this_page }}
+    <label>מה להוסיף?<input type="text" name="title" required maxlength="100"></label>
+    {% set own_dates = true %}{% set m = none %}{% include "timetable/_fields.html" %}
+    <div class="dialog-actions">
+      <button class="btn btn-quiet" type="button" data-close-dialog>ביטול</button>
+      <button class="btn">הוסף</button>
+    </div>
+  </form>
+</dialog>
+{% for m in page.own if page.view != 'month' %}
+<dialog id="own-{{ m.id }}">
+  <div class="dialog-body">
+    <form method="post" action="{{ url_for('timetable.edit', meeting_id=m.id) }}" class="form-grid" id="edit-own-{{ m.id }}" data-once>
+      <h2>עריכה</h2>
+      {{ this_page }}
+      <label>מה זה?<input type="text" name="title" required maxlength="100" value="{{ m.title }}"></label>
+      {% set own_dates = true %}{% include "timetable/_fields.html" %}
+    </form>
+    <div class="dialog-actions">
+      <form method="post" action="{{ url_for('timetable.delete', meeting_id=m.id) }}" class="tt-delete" data-confirm="למחוק את ״{{ m.title }}״ מהמערכת שלך?">
+        {{ this_page }}<button class="btn btn-danger">מחק</button>
+      </form>
+      <button class="btn btn-quiet" type="button" data-close-dialog>ביטול</button>
+      <button class="btn" form="edit-own-{{ m.id }}">שמור</button>
+    </div>
+  </div>
+</dialog>
+{% endfor %}
+
+<dialog id="to-calendar" class="dialog-compact" data-light-dismiss>
+  <div class="dialog-body">
+    <h2>הוספה ליומן</h2>
+    <a class="btn btn-block" data-to="google" target="_blank" rel="noopener">גוגל יומן</a>
+    <a class="btn btn-quiet btn-block" data-to="file">יומן האייפון או המחשב</a>
+    <p class="small muted">זה מוסיף עותק אחד. כדי שכל המערכת תתעדכן לבד ביומן, יש <a href="{{ url_for('timetable.calendars') }}">קישור אישי</a>.</p>
+    <div class="dialog-actions"><button class="btn btn-quiet" type="button" data-close-dialog>סגור</button></div>
+  </div>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/timetable.js') }}"></script>{% endblock %}

@@ -1,11 +1,11 @@
 # 8. Conclusion
 
 ## What we built
-Moodle+ is a course website in Hebrew, designed for phones first. The main feature is attendance: the classroom computer plays a code that most people can't hear and that changes every few seconds. The students' phones decode it and check in, and the lecturer sees a live list and exports a CSV. Around it there are a course chat with anonymous messages, polls, recordings with a transcript and an AI summary, and homework grading with AI suggestions and a copy check. Homework can be a file, a whole project or a link to GitHub, from one student or from a pair, and every deduction that the AI suggests leads to the line it is about.
+Moodle+ is a course website in Hebrew, designed for phones first. The main feature is attendance: the classroom computer plays a code that most people can't hear and that changes every few seconds. The students' phones decode it and check in, and the lecturer sees a live list and exports a CSV. Around it there are a course chat with anonymous messages, polls, recordings with a transcript and an AI summary, and homework grading with AI suggestions and a copy check. Homework can be a file, a whole project or a link to GitHub, from one student or from a pair, and every deduction that the AI suggests leads to the line it is about. Each user also has a weekly timetable, which is built from the hours, the due dates and the exams of their courses.
 
 ## Results
-- All five features in the brief work in the app, plus admin screens, sign-up requests, a gradebook with weights, and appeals.
-- 542 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
+- All five features in the brief work in the app, plus admin screens, sign-up requests, a gradebook with weights and a general average, a timetable, and appeals.
+- 656 automated tests pass. They use a fake clock and fakes for transcription, the AI and Google, so they need no network.
 - Real runs worked: attendance by sound in an auditorium, both with the computer's own speaker and with an external speaker; Google sign-in, a permanent HTTPS address through Tailscale Funnel, a lesson recording through ffmpeg, Whisper and Gemini, and an AI review of a real submission.
 
 ## What worked well

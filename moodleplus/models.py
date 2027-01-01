@@ -58,13 +58,15 @@ class User:
 
 @dataclass(frozen=True)
 class Course:
-    """A course. `code` is the university course number (it can be empty)."""
+    """A course. `code` is the university course number (it can be empty).
+    `credits` say how much the course counts in a student's average (0: nobody wrote it)."""
 
     id: int
     code: str
     name: str
     description: str
+    credits: float = 0
 
     @classmethod
     def from_row(cls, row) -> "Course":
-        return cls(row["id"], row["code"], row["name"], row["description"])
+        return cls(row["id"], row["code"], row["name"], row["description"], row["credits"])

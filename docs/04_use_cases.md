@@ -12,12 +12,15 @@ flowchart LR
   S --- UC4(Vote in a poll)
   S --- UC5(Submit homework and appeal the grade)
   S --- UC6(Watch a recording with its summary)
+  S --- UC13(See a timetable)
   L([Lecturer]) --- UC7(Open an attendance sample)
   L --- UC8(Attendance report, manual marks, CSV)
   L --- UC9(Create a poll)
   L --- UC10(Upload and publish a recording)
   L --- UC11(Grade homework with AI suggestions)
+  L --- UC13
   A([Admin]) --- UC12(Manage users, courses and sign-ups)
+  A --- UC13
 ```
 
 ## Client stories
@@ -25,6 +28,9 @@ flowchart LR
 - As a **lecturer**, I want a spreadsheet of attendance per lesson, so that I can keep records.
 - As a **student**, I want to check in with one tap, and to appeal if my phone missed the signal.
 - As a **student**, I want to ask or comment during class or after it, anonymously if I choose.
+- As a **student**, I want to send a picture or a document in the chat, so that everyone sees what I'm asking about.
+- As a **student**, I want one timetable with the hours, the due dates and the exams of all my courses, so that I don't have to collect them from each course.
+- As a **student**, I want to see my average, once I have final grades.
 - As a **lecturer**, I want a quick poll on what I just taught.
 - As a **lecturer**, I want a summary and chapters for my lesson recording.
 - As a **lecturer**, I want suggested grades and feedback that I approve, and a warning about copied work.
@@ -79,12 +85,13 @@ The happy case is the main flow above: the student is in the room, the phone hea
 - **Main flow:** open the lesson report (students by samples, with a percentage); mark a student present or cancel a record (manual marks are labeled); answer the open appeals at the top (accept marks the student present, and a reply is optional); export the CSV.
 
 ## UC-3, UC-4, UC-9 Chat and polls
-- The student writes a message, optionally anonymous, replies and reacts.
+- The student writes a message, optionally anonymous, replies and reacts. The plus button adds pictures, videos and documents, and opens the camera. A long press on a message, or the arrow in its corner, opens the menu, where the student can also copy it or choose several messages. For the lecturer and the admin it also has the poll.
 - The lecturer creates a poll (anonymous or open). Everyone else votes once and can change the vote, and the results update live.
+- **Other flows:** too many files at once, so only the first ones are added and a short message says so; a file that is too large or of a type that isn't allowed is refused, and the text that was written stays; no permission for the camera, so the window says how to allow it.
 
 ## UC-5 Submit homework and appeal the grade
 - **Actor:** student. **Before:** the assignment is published.
-- **Main flow:** the student uploads a file. If the lecturer allowed code from GitHub, the student can also give a link to a project, with a file or without one, and if the file has a link to GitHub in it, the site finds it. The code is saved as it is at that moment. In an assignment for pairs the student also chooses a partner, and the submission shows for both. Until grades are published they can replace it. After the lecturer publishes, the student sees the grade and the feedback, and can appeal once with a reason.
+- **Main flow:** the student uploads a file. If the lecturer allowed code from GitHub, the student can also give a link to a project, with a file or without one, and if the file has a link to GitHub in it, the site finds it. The code is saved as it is at that moment. In an assignment for pairs the student also chooses a partner, and the submission shows for both. Until grades are published they can replace it. After the lecturer publishes, the student sees the grade and the feedback, and can appeal once with a reason. When all the grades of a course are published, it gets a final grade and starts to count in the general average on the home page.
 - **Other flows:** a submission after the due date is accepted and marked late; once the solution is published, submission closes; a typed link that doesn't open is refused, and what was typed stays in the form; a link inside a file that doesn't open (a private project, for example) doesn't lose the file, and the student sees a note; the chosen partner already submitted something else, so the two are a pair only when both chose each other.
 
 ## UC-6 Watch a recording
@@ -107,3 +114,8 @@ The happy case is the main flow above: the student is in the room, the phone hea
 - **Actor:** admin.
 - **Main flow:** the admin imports the class list from CSV or XLSX (a Moodle participants export works as is), creates a course and enrolls the lecturer and the students. People who aren't listed send a sign-up request, and the admin approves it (choosing the role) or rejects it.
 - **Other flows:** rows without a valid email are skipped and listed by row number, and people who are already listed aren't added twice; nobody can ask to be an admin; the last admin can't be removed.
+
+## UC-13 Timetable
+- **Actors:** student, lecturer and admin.
+- **Main flow:** the lecturer asks for the fixed hours of the course: the kind, the day, the hours and the place. An admin sees the request and approves it. From then on everyone in the course sees the hours in their timetable, with the due dates and the exams, and can move between days, weeks and months.
+- **Other flows:** a student adds something of their own, like work, and only they see it; a course has a few tutorial groups, so each student hides the ones that aren't theirs; the admin corrects a request before approving it, or refuses it with an answer that the lecturer sees; an admin writes the hours directly; an hour or a due date changes, and it changes for everyone at once; a user connects the timetable to Google Calendar or to the iPhone, or imports events from there; two things are at the same time, so they show side by side.

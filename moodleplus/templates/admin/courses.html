@@ -12,6 +12,7 @@
   <form method="post" action="{{ url_for('admin.create_course') }}" class="form-grid cols">
     <label>שם הקורס<input type="text" name="name" required></label>
     <label>מספר קורס<input type="text" name="code" dir="ltr"></label>
+    <label>נקודות זכות (לא חובה)<input type="number" name="credits" min="0" max="40" step="any" inputmode="decimal"></label>
     <button class="btn">צור קורס</button>
   </form>
 </section>

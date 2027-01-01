@@ -77,7 +77,8 @@ def _register_blueprints(app: Flask) -> None:
     for module in (auth, admin, courses):
         app.register_blueprint(module.bp)
 
-    for name in ("pages", "content", "assignments", "grades", "requests", "attendance", "chat", "polls", "recordings", "debug"):
+    for name in ("pages", "content", "timetable", "assignments", "grades", "requests", "attendance", "chat", "polls",
+                 "recordings", "debug"):
         try:
             module = __import__(f"moodleplus.blueprints.{name}", fromlist=["bp"])
         except ModuleNotFoundError:

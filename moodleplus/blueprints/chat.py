@@ -2,11 +2,12 @@
 import time
 
 from flask import Blueprint, current_app, jsonify, render_template, request, send_file
+from werkzeug.exceptions import RequestEntityTooLarge
 
 from ..db import get_db
-from ..errors import Forbidden, ValidationError
+from ..errors import Forbidden, NotFound, ValidationError
 from ..security import current_user, login_required
-from ..errors import NotFound
+from ..services import chat_files
 from ..services.chat import ChatService, ReactionService, ReadReceiptService
 from ..services.chat_themes import BUBBLES, WALLPAPERS, ChatThemeService
 from ..services.content import FileStore
@@ -22,13 +23,17 @@ page_bp = Blueprint("chat_page", __name__)
 OVERLAP_SECONDS = 1.0
 
 
+def _store() -> FileStore:
+    return FileStore(current_app.config["UPLOAD_DIR"])
+
+
 def _chat() -> ChatService:
     db = get_db()
-    return ChatService(db, poll_reader=PollService(db))
+    return ChatService(db, poll_reader=PollService(db), files=chat_files.ChatFiles(db, _store()))
 
 
 def _themes() -> ChatThemeService:
-    return ChatThemeService(get_db(), FileStore(current_app.config["UPLOAD_DIR"]))
+    return ChatThemeService(get_db(), _store())
 
 
 def _require_member_of_message(message_id: int):
@@ -61,6 +66,7 @@ def page(course_id: int):
         embed=request.args.get("embed") == "1",  # loaded inside the course page, which slides it in
         wallpapers=WALLPAPERS,
         bubbles=BUBBLES,
+        file_rules=chat_files,
     )
 
 
@@ -146,18 +152,53 @@ def info(message_id: int):
 @bp.post("/courses/<int:course_id>/chat")
 @login_required
 def send(course_id: int):
-    """Send a message. Body: body, reply_to (a message id, optional) and anonymous."""
+    """Send a message: body, reply_to (a message id, optional) and anonymous, as JSON.
+    With pictures, videos or documents it is a form with the same fields and "files"."""
     _require_member(course_id)
-    body = request.get_json(silent=True) or {}
+    request.max_content_length = chat_files.MAX_UPLOAD
+    try:
+        uploads = request.files.getlist("files")
+    except RequestEntityTooLarge:
+        raise ValidationError(chat_files.TOO_MUCH)
+    body = (request.get_json(silent=True) or {}) if request.is_json else request.form
     reply_to = body.get("reply_to")
     try:
         reply_to = int(reply_to) if reply_to else None
     except (TypeError, ValueError):
         raise ValidationError("ההודעה שמגיבים אליה לא נמצאה")
     message_id = _chat().send(
-        course_id, current_user(), body.get("body", ""), reply_to_id=reply_to, anonymous=bool(body.get("anonymous"))
+        course_id, current_user(), body.get("body", ""), reply_to_id=reply_to, anonymous=bool(body.get("anonymous")),
+        uploads=uploads,
     )
     return jsonify(ok=True, id=message_id)
+
+
+@bp.get("/messages/<int:message_id>/files/<int:file_id>")
+@login_required
+def file(message_id: int, file_id: int):
+    """A picture, a video or a document from a message, only for members of the course. A video is sent in the parts
+    that the browser asks for."""
+    _require_member_of_message(message_id)
+    chat_file = chat_files.ChatFiles(get_db(), _store()).get(message_id, file_id)
+    return _private_file(chat_file.path, chat_file.name, as_attachment=not chat_file.opens_in_browser)
+
+
+@bp.get("/messages/<int:message_id>/files/<int:file_id>/poster")
+@login_required
+def poster(message_id: int, file_id: int):
+    """The cover picture of a video."""
+    _require_member_of_message(message_id)
+    chat_file = chat_files.ChatFiles(get_db(), _store()).get(message_id, file_id)
+    if not chat_file.is_video:
+        raise NotFound("הקובץ לא נמצא")
+    return _private_file(chat_file.poster, "poster.jpg")
+
+
+def _private_file(path: str, name: str, as_attachment: bool = False):
+    response = send_file(_store().path(path), download_name=name, as_attachment=as_attachment)
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"  # a file is only what its ending says, never a web page
+    return response
 
 
 @bp.post("/messages/<int:message_id>/reactions")

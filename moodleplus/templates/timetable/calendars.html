@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% set back_url = url_for('timetable.show') %}{% set back_label = "מערכת השעות" %}
+{% block title %}יומנים אחרים · Moodle+{% endblock %}
+{% block content %}
+<div class="stack">
+  <div class="page-head"><div><h1>יומנים אחרים</h1></div></div>
+
+  <section class="panel tt-calendars">
+    <h2>המערכת שלי ביומן</h2>
+    <p class="small muted">השעות, המבחנים ומועדי ההגשה מופיעים ביומן של גוגל או של האייפון ומתעדכנים לבד. בגוגל עדכון יכול לקחת עד יממה.</p>
+    {% if link %}
+    <div class="tt-fill">
+      <a class="btn" href="https://calendar.google.com/calendar/r?cid={{ ('webcal://' ~ link)|urlencode }}" target="_blank" rel="noopener">גוגל יומן</a>
+      <a class="btn" href="webcal://{{ link }}">יומן האייפון</a>
+    </div>
+    <label>הקישור האישי<input type="text" readonly dir="ltr" value="https://{{ link }}"></label>
+    <p class="small muted">מי שיש לו את הקישור רואה את המערכת שלך, אז לא כדאי לשתף אותו.</p>
+    <div class="tt-fill">
+      <form method="post" action="{{ url_for('timetable.calendar_link') }}"><button class="btn btn-quiet btn-sm">החלף קישור</button></form>
+      <form method="post" action="{{ url_for('timetable.calendar_link') }}"><input type="hidden" name="close" value="1"><button class="btn btn-quiet btn-sm">סגור את הקישור</button></form>
+    </div>
+    {% else %}
+    <form method="post" action="{{ url_for('timetable.calendar_link') }}"><button class="btn">צור קישור אישי</button></form>
+    {% endif %}
+    <p class="small"><a href="{{ url_for('timetable.download') }}">הורדת המערכת כקובץ</a>, שלא מתעדכן אחר כך.</p>
+  </section>
+
+  <section class="panel tt-calendars">
+    <h2>מהיומן שלי למערכת</h2>
+    <p class="small muted">אירועים מהיום ועד שנה קדימה נוספים למערכת שלך, ורק אתה רואה אותם. ייבוא חוזר מעדכן אירועים שכבר נוספו.</p>
+    <form method="post" action="{{ url_for('timetable.import_calendar') }}" enctype="multipart/form-data" class="form-grid" data-once>
+      <label>קובץ יומן<input type="file" name="file" accept=".ics,text/calendar"></label>
+      <label>או קישור ליומן<input type="text" name="link" dir="ltr" inputmode="url" autocomplete="off"></label>
+      <button class="btn">ייבא</button>
+    </form>
+    <details class="small">
+      <summary>איפה מוצאים את זה?</summary>
+      <ul>
+        <li>בגוגל יומן במחשב: ההגדרות של היומן, ושם ״הכתובת הסודית בפורמט iCal״.</li>
+        <li>באייפון: ביומן לוחצים על ״יומנים״, על סימן המידע ליד היומן, מפעילים ״יומן ציבורי״ ומעתיקים את הקישור. כל עוד זה פעיל, מי שיש לו את הקישור רואה את היומן.</li>
+      </ul>
+    </details>
+    {% if imported %}
+    <form method="post" action="{{ url_for('timetable.clear_imported') }}" data-confirm="להסיר מהמערכת את כל מה שיובא? מה שכתבת באתר נשאר.">
+      <button class="btn btn-quiet btn-sm">הסר את מה שיובא ({{ imported }})</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

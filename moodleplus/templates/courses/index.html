@@ -10,6 +10,19 @@
   {% if user.is_admin %}<a class="btn" href="{{ url_for('admin.courses') }}">ניהול קורסים</a>{% endif %}
 </div>
 
+{% if average %}
+{# covered until the user asks to see it, because other people may be looking at the screen. home.js remembers the choice #}
+<section class="home-average">
+  <span>ממוצע ציונים</span>
+  <span class="home-average-num" data-grade hidden>{{ average.value|grade }}</span>
+  <span class="home-average-num" data-grade-cover aria-hidden="true">•••</span>
+  <button class="icon-btn" type="button" data-show-grades aria-pressed="false" aria-label="הצג ציונים" title="הצג ציונים">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12c1-2.3 4.5-6.6 9.5-6.6s8.5 4.3 9.5 6.6c-1 2.3-4.5 6.6-9.5 6.6S3.5 14.3 2.5 12z"/><circle cx="12" cy="12" r="2.7"/><path class="eye-slash" d="M4 4l16 16"/></svg>
+  </button>
+  <span class="xsmall muted" data-grade hidden>לפי {{ average.finals|length|count_he('קורס אחד שכבר יש בו ציון סופי', 'קורסים שכבר יש בהם ציון סופי') }}{% if average.by_credits and average.finals|length > 1 %}, וכל אחד נספר לפי נקודות הזכות שלו{% endif %}</span>
+</section>
+{% endif %}
+
 {% if courses %}
 <div class="list-search-row">
   {{ search_field('#course-grid', 'חיפוש קורס לפי שם, מספר או מרצה', empty='courses-none', count='courses-count') }}
@@ -17,23 +30,55 @@
 </div>
 <div class="course-grid" id="course-grid">
   {% for c in courses %}
-  <a class="course-tile" href="{{ url_for('courses.show', course_id=c.id) }}" data-filter-item>
+  {% set ls = lecturers[c.id] %}
+  <div class="course-card" data-filter-item data-filter-text="{{ c.code }} {{ c.name }} {{ ls|map(attribute='name')|join(' ') }}">
+  <a class="course-tile" href="{{ url_for('courses.show', course_id=c.id) }}">
     <div>
       {% if c.code %}<div class="code" dir="ltr" style="text-align:right">{{ c.code }}</div>{% endif %}
       <h2>{{ c.name }}</h2>
     </div>
-    <div class="small muted">
-      {% set ls = lecturers[c.id] %}
-      {% if ls %}{{ ls|map(attribute='name')|join(', ') }}{% else %}עוד לא שויך מרצה{% endif %}
+    <div class="tile-foot small muted">
+      <span>{% if ls %}{{ ls|map(attribute='name')|join(', ') }}{% else %}עוד לא שויך מרצה{% endif %}</span>
+      {% if average and c.id in average.finals %}{% set final = average.finals[c.id] %}<span class="pill" data-grade hidden>ציון סופי {{ final|grade }}</span>{% endif %}
     </div>
   </a>
+  <form method="post" action="{{ url_for('courses.hide', course_id=c.id) }}">
+    <input type="hidden" name="hidden" value="1">
+    <button class="icon-btn" aria-label="הסתר את {{ c.name }} ממסך הבית" title="הסתר ממסך הבית">
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 4l16 16M9.9 5.6A9.6 9.6 0 0 1 12 5.4c5 0 8.5 4.3 9.5 6.6a13 13 0 0 1-2.9 3.9M6.3 7.3A13 13 0 0 0 2.5 12c1 2.3 4.5 6.6 9.5 6.6a9.5 9.5 0 0 0 4-.9M10 10.2a2.7 2.7 0 0 0 3.8 3.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </form>
+  </div>
   {% endfor %}
 </div>
 <p class="search-none" id="courses-none" hidden>לא נמצא קורס כזה. נסה שם אחר או מספר קורס.</p>
+{% elif hidden %}
+<div class="panel empty">
+  <strong>הסתרת את כל הקורסים</strong>
+  הם מחכים ברשימה למטה, ואפשר להחזיר אותם משם.
+</div>
 {% else %}
 <div class="panel empty">
   <strong>עוד אין לך קורסים</strong>
   {% if user.is_admin %}צור קורס חדש במסך הניהול.{% else %}כשמנהל המערכת ישייך אותך לקורס, הוא יופיע כאן.{% endif %}
 </div>
 {% endif %}
+
+{% if hidden %}
+<details class="panel fold hidden-courses" id="hidden-courses">
+  <summary class="fold-head"><h2>קורסים מוסתרים <span class="muted" style="font-weight:500">{{ hidden|length }}</span></h2><span class="fold-chevron" aria-hidden="true"></span></summary>
+  <ul class="list fold-body">
+    {% for c in hidden %}
+    <li>
+      <a class="grow title" href="{{ url_for('courses.show', course_id=c.id) }}">{{ c.name }}</a>
+      <form method="post" action="{{ url_for('courses.hide', course_id=c.id) }}">
+        <input type="hidden" name="hidden" value="0">
+        <button class="btn btn-quiet btn-sm" aria-label="החזר את {{ c.name }} למסך הבית">החזר</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
 {% endblock %}
+{% block scripts %}{% if average %}<script src="{{ url_for('static', filename='js/home.js') }}"></script>{% endif %}{% endblock %}

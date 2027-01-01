@@ -10,6 +10,11 @@
        data-locked="{{ 1 if locked else 0 }}"
        data-search-url="{{ url_for('chat.search', course_id=course.id) }}"
        data-can-pin="{{ 1 if can_pin else 0 }}"
+       data-max-files="{{ file_rules.MAX_FILES }}"
+       data-max-bytes="{{ file_rules.MAX_BYTES }}"
+       data-max-video="{{ file_rules.MAX_VIDEO }}"
+       data-videos="{{ file_rules.VIDEOS|join(',') }}"
+       data-picture-side="{{ file_rules.SIDE }}"
        data-starred-url="{{ url_for('chat.starred', course_id=course.id) }}"
        data-theme-url="{{ url_for('chat.save_theme', course_id=course.id) }}"
        {% if theme is defined %}data-wall="{{ theme.wallpaper }}" data-bubble="{{ theme.bubble }}" data-custom-here="{{ 1 if theme.custom_here else 0 }}"
@@ -38,24 +43,45 @@
       </button>
     </div>
 
-    <div class="msg-pop" id="msg-pop" hidden>
-      {# filled by chat.js: the six reactions you used most recently, then a + for any other emoji #}
-      <div class="reaction-bar" id="reaction-bar" role="toolbar" aria-label="תגובה להודעה">
-      </div>
-      <div class="msg-menu" id="msg-menu" role="menu" aria-label="פעולות על ההודעה">
-        <button type="button" role="menuitem" data-action="reply">השב</button>
-        <button type="button" role="menuitem" data-action="star">סמן בכוכב</button>
-        <button type="button" role="menuitem" data-action="pin" hidden>נעץ הודעה</button>
-        <button type="button" role="menuitem" data-action="info">פרטי ההודעה</button>
-        <button type="button" role="menuitem" data-action="delete" class="danger">מחק</button>
-      </div>
-      <div class="msg-menu msg-confirm" id="msg-confirm" hidden>
-        <p>למחוק את ההודעה אצל כולם?</p>
-        <div class="msg-confirm-actions">
-          <button type="button" data-action="cancel-delete">ביטול</button>
-          <button type="button" data-action="confirm-delete" class="danger">מחק</button>
+    {# a chosen message: the chat behind gets blurred, a copy of the message rises a little, the emoji row opens above it
+       and the menu under it. chat.js fills and places everything #}
+    <div class="msg-layer" id="msg-layer" hidden>
+      <div class="msg-veil"></div>
+      <div class="msg-lifted" id="msg-lifted" aria-hidden="true"></div>
+      <div class="msg-pop" id="msg-pop">
+        <div class="reaction-bar" id="reaction-bar" role="toolbar" aria-label="תגובה להודעה"></div>
+        <div class="msg-menu" id="msg-menu" role="menu" aria-label="פעולות על ההודעה">
+          <button type="button" role="menuitem" data-action="reply"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M14 7l5 5-5 5M18.5 12H10a5 5 0 0 0-5 5v1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>השב</span></button>
+          <button type="button" role="menuitem" data-action="copy"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8.5 8.5V6A2.5 2.5 0 0 1 11 3.5h7A2.5 2.5 0 0 1 20.5 6v7a2.5 2.5 0 0 1-2.5 2.5h-2.5M6 8.5h7A2.5 2.5 0 0 1 15.5 11v7a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 18v-7A2.5 2.5 0 0 1 6 8.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>העתק</span></button>
+          <button type="button" role="menuitem" data-action="star"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3.6l2.5 5.3 5.8.7-4.3 4 1.1 5.8L12 16.6l-5.1 2.8 1.1-5.8-4.3-4 5.8-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>סמן בכוכב</span></button>
+          <button type="button" role="menuitem" data-action="pin" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M14.8 4 20 9.2l-2.3 .9-3.4 3.4.4 4.1-1.7 1.7-7.9-7.9 1.7-1.7 4.1.4 3.4-3.4ZM9 15l-4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>נעץ הודעה</span></button>
+          <button type="button" role="menuitem" data-action="info"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 11.2v5M12 7.8h.01" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>פרטי ההודעה</span></button>
+          <button type="button" role="menuitem" data-action="select"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8.2 12.3l2.7 2.7 5-5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><span>בחר הודעות</span></button>
+          <button type="button" role="menuitem" data-action="delete" class="danger"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12M10 10.5v6M14 10.5v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><span>מחק</span></button>
+        </div>
+        <div class="msg-menu msg-confirm" id="msg-confirm" hidden>
+          <p>למחוק את ההודעה אצל כולם?</p>
+          <div class="msg-confirm-actions">
+            <button type="button" data-action="cancel-delete">ביטול</button>
+            <button type="button" data-action="confirm-delete" class="danger">מחק</button>
+          </div>
         </div>
       </div>
+    </div>
+
+    {# choosing several messages: this bar takes the place of the text box #}
+    <div class="select-bar" id="select-bar" role="toolbar" aria-label="פעולות על ההודעות שנבחרו" hidden>
+      <button type="button" class="chat-icon-btn" data-select="cancel" aria-label="ביטול הבחירה" title="ביטול הבחירה"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <strong class="grow" id="select-count" aria-live="polite"></strong>
+      <span class="select-actions" id="select-actions">
+        <button type="button" class="chat-icon-btn" data-select="copy" aria-label="העתק" title="העתק"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8.5 8.5V6A2.5 2.5 0 0 1 11 3.5h7A2.5 2.5 0 0 1 20.5 6v7a2.5 2.5 0 0 1-2.5 2.5h-2.5M6 8.5h7A2.5 2.5 0 0 1 15.5 11v7a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 18v-7A2.5 2.5 0 0 1 6 8.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="chat-icon-btn" data-select="star" aria-label="סמן בכוכב" title="סמן בכוכב"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3.6l2.5 5.3 5.8.7-4.3 4 1.1 5.8L12 16.6l-5.1 2.8 1.1-5.8-4.3-4 5.8-.7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button type="button" class="chat-icon-btn" data-select="delete" aria-label="מחק" title="מחק"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12M10 10.5v6M14 10.5v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </span>
+      <span class="select-actions msg-confirm-actions" id="select-confirm" hidden>
+        <button type="button" data-select="keep">ביטול</button>
+        <button type="button" data-select="confirm" class="danger">מחק</button>
+      </span>
     </div>
 
     <div class="chat-locked-bar" id="chat-locked-bar" {% if not locked %}hidden{% endif %}>
@@ -89,10 +115,29 @@
         <div class="emoji-tabs" id="emoji-tabs" role="tablist" aria-label="קבוצות אימוג׳י"></div>
         <div class="emoji-grid" id="emoji-grid" role="listbox" aria-label="אימוג׳י"></div>
       </div>
+      {# pictures, videos and documents that wait to be sent. Filled by chat_files.js #}
+      <div class="composer-files" id="composer-files" hidden>
+        <ul class="tray" id="file-tray" aria-label="קבצים לשליחה"></ul>
+        {% if role == 'student' %}<p class="anon-note" id="file-anon-note" hidden>השם שלך יכול להופיע גם בתוך המסמך עצמו. כדאי לבדוק לפני ששולחים.</p>{% endif %}
+        <div class="tray-progress" id="tray-progress" role="progressbar" aria-label="שליחת הקבצים" hidden><span></span></div>
+      </div>
       <div class="composer-row">
-        {% if can_manage %}
-        <button type="button" class="btn btn-quiet composer-poll" data-open-dialog="poll-dialog">סקר</button>
-        {% endif %}
+        <div class="composer-plus" id="composer-plus">
+          <button type="button" class="plus-btn" id="plus-open" aria-haspopup="menu" aria-expanded="false" aria-label="הוספה לצ׳אט" title="הוספה לצ׳אט">
+            <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <div class="plus-menu" id="plus-menu" role="menu" hidden>
+            <button type="button" role="menuitem" data-choose="chat-photos"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><path d="M5 17l4.5-4.5 3 3 2.5-2.5 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>תמונות וסרטונים</button>
+            <button type="button" role="menuitem" id="camera-open"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8.5 6.5 10 4.5h4l1.5 2H18A2.5 2.5 0 0 1 20.5 9v8a2.5 2.5 0 0 1-2.5 2.5H6A2.5 2.5 0 0 1 3.5 17V9A2.5 2.5 0 0 1 6 6.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12.8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>מצלמה</button>
+            <button type="button" role="menuitem" data-choose="chat-documents"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5.5 4.5A1.5 1.5 0 0 1 7 3h7l4.5 4.5v12A1.5 1.5 0 0 1 17 21H7a1.5 1.5 0 0 1-1.5-1.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M13.5 3v5h5M9 13h6M9 16.5h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>מסמך</button>
+            {% if can_manage %}
+            <button type="button" role="menuitem" data-open-dialog="poll-dialog"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M5 7h13M5 12h8M5 17h10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>סקר</button>
+            {% endif %}
+          </div>
+          <input type="file" id="chat-photos" accept="image/*,video/*" multiple hidden>
+          <input type="file" id="chat-camera" accept="image/*,video/*" capture="environment" hidden>
+          <input type="file" id="chat-documents" accept="{{ file_rules.DOCUMENTS|join(',') }}" multiple hidden>
+        </div>
         <div class="composer-field">
           <button type="button" class="emoji-toggle" id="emoji-toggle" aria-label="הוסף אימוג׳י" aria-expanded="false">
             <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="9" cy="10" r="1.25" fill="currentColor"/><circle cx="15" cy="10" r="1.25" fill="currentColor"/><path d="M8.2 14.2c.9 1.5 2.2 2.3 3.8 2.3s2.9-.8 3.8-2.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -156,6 +201,37 @@
   </div>
 </dialog>
 {% endif %}
+
+{# a picture or a video from the chat on the whole screen #}
+<dialog id="photo-dialog" class="photo-view" aria-label="תמונה או סרטון">
+  <img id="photo-img" alt="תמונה מהצ׳אט">
+  <video id="photo-video" controls playsinline hidden></video>
+  <div class="photo-bar">
+    <button type="button" data-close-dialog aria-label="סגור" title="סגור"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    <span id="photo-count" aria-live="polite"></span>
+    <a id="photo-save" download aria-label="הורדה" title="הורדה"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+  </div>
+  <button type="button" class="photo-nav photo-prev" id="photo-prev" aria-label="הקודם"><svg viewBox="0 0 12 20" width="12" height="20" aria-hidden="true"><path d="M2 2l8 8-8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button type="button" class="photo-nav photo-next" id="photo-next" aria-label="הבא"><svg viewBox="0 0 12 20" width="12" height="20" aria-hidden="true"><path d="M10 2 2 10l8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</dialog>
+
+{# the camera inside the site (chat_camera.js). On an iPhone the phone's own camera opens instead #}
+<dialog id="camera-dialog" class="photo-view camera" aria-label="מצלמה">
+  <video id="camera-live" autoplay muted playsinline></video>
+  <p class="camera-note" id="camera-note" role="status"></p>
+  <div class="photo-bar">
+    <button type="button" data-close-dialog aria-label="סגור" title="סגור"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
+    <span class="camera-clock" id="camera-clock" dir="ltr"></span>
+    <button type="button" id="camera-flip" aria-label="החלף מצלמה" title="החלף מצלמה" hidden><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 11a7.2 7.2 0 0 1 12.5-3.8L19.5 9M19.5 4.5V9H15M19 13a7.2 7.2 0 0 1-12.5 3.8L4.5 15M4.5 19.5V15H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+  <div class="camera-tools">
+    <div class="camera-modes">
+      <button type="button" data-camera-mode="photo" aria-pressed="true">תמונה</button>
+      <button type="button" data-camera-mode="video" aria-pressed="false">סרטון</button>
+    </div>
+    <button type="button" class="camera-shutter" id="camera-shutter" aria-label="צלם תמונה" disabled><span></span></button>
+  </div>
+</dialog>
 
 <dialog id="info-dialog" class="dialog-compact" data-light-dismiss>
   <div class="dialog-body">

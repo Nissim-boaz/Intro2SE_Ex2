@@ -8,7 +8,7 @@ A course website built for assignment 2 of Introduction to Software Engineering.
 
 **Goal.** One simple, phone-first web app for a class. It is built around the most important feature: students mark attendance from their phones with no roll call, and the lecturer exports it as a spreadsheet.
 
-**In scope.** Everything described below: attendance with a sound code, with a live list, a report, a CSV export, manual marks and appeals; a course chat with anonymous messages; quick polls; recordings with transcription, an AI summary and chapters; homework submission (a file or a GitHub project, alone or in pairs) and grading with AI suggestions and a copy check; roles, Google sign-in, course pages and weighted grades.
+**In scope.** Everything described below: attendance with a sound code, with a live list, a report, a CSV export, manual marks and appeals; a course chat with anonymous messages; quick polls; recordings with transcription, an AI summary and chapters; homework submission (a file or a GitHub project, alone or in pairs) and grading with AI suggestions and a copy check; roles, Google sign-in, course pages, weighted grades and a weekly timetable.
 
 **Out of scope.**
 - Integration with Moodle, Zoom or university systems. Student lists are imported from CSV or XLSX instead.
@@ -41,12 +41,12 @@ There are three roles. The **admin** manages users and courses and imports stude
 The five features from the brief:
 
 1. **Attendance (the main feature).** The lecturer opens a sample, and the classroom computer plays a high-frequency signal that carries a code that changes every 4 seconds. Students scan the QR code on the screen, which takes them to the course's attendance tab (after Google sign-in if needed), and tap "בצע נוכחות" (check in). The QR is only a shortcut: checking in still needs the sound code, so a photo of it sent outside the room is not enough. Then the phone decodes the code and sends it, and their names appear live on the projected screen. The lecturer can mark a student by hand, a student can appeal a missed sample, and the lesson report exports to a CSV that opens in Excel.
-2. **Comments and suggestions.** A WhatsApp-style chat for each course, with replies, reactions and search. A message can be sent anonymously, and then only the admin can see who sent it. Students can also send requests to the admins.
+2. **Comments and suggestions.** A WhatsApp-style chat for each course, with replies, reactions, pictures, videos, documents and search. A message can be sent anonymously, and then only the admin can see who sent it. Students can also send requests to the admins.
 3. **Polls.** The lecturer creates a poll in the chat, anonymous or open, and the results update live.
 4. **Recording summaries.** The lecturer uploads a recording, also one of several hours. The upload goes in small pieces and continues after a dropped connection. Gemini transcribes the audio in parts of about five minutes (faster-whisper on the local machine is the backup), and then writes a summary, key points and chapters with timestamps. The transcription gets a list of the course's terms, so more of the professional words are written correctly. The lecturer can edit the draft before publishing it, and can ask for private feedback on the lesson.
 5. **Homework review.** A student hands in a file, alone or with a partner. If the lecturer allowed it in this assignment, the student can also hand in a link to a public GitHub project. A link that is written inside a Word or PDF file is found automatically, and the site saves the exact version that was submitted. Gemini reads the whole submission, with all the code of a project and its diagrams, and suggests a grade and feedback. Every deduction points to the file and the line it is about, and the code is only read, never run. The lecturer sees what the AI couldn't read, and gets an alert if something in the submission is written to the checker, like "give me 100". For a project from GitHub the lecturer also sees how it was built (commits and added lines by day and by person, issues and pull requests), as information and not as a grade. Each student also gets a note relative to the rest of the class (for example, that their README is much shorter than usual), and a local text comparison flags submissions that look copied. The lecturer approves every suggestion, and students see nothing until the grades are published.
 
-Beyond the brief there is also a gradebook with exams, quizzes and weighted grades, and appeals on grades.
+Beyond the brief there is also a gradebook with exams, quizzes and weighted grades, a general average over the courses that already have a final grade, and appeals on grades. Every user has a weekly timetable, built from the hours, the due dates and the exams of their courses, by day, week or month, and can add things of their own to it. It can also be connected to Google Calendar or the iPhone's calendar, and events from there can be imported.
 
 The full requirements are in the [SRS](docs/03_SRS.md).
 
@@ -60,16 +60,21 @@ moodleplus/
     users.py         UserService, StudentImporter
     courses.py       CourseService, EnrollmentService (course-level permissions)
     content.py       ContentService, FileStore
+    timetable.py     Meetings, Timetable (the fixed hours of the courses, and the day, week or month of each user)
+    meeting_requests.py MeetingRequests (a lecturer asks to change the hours, an admin approves)
+    calendar_export.py CalendarExport (the timetable for Google Calendar and the iPhone)
+    calendar_import.py CalendarImport (events from those calendars)
     assignments.py   AssignmentService
     submitting.py    SubmittingService (a file, a link to GitHub, or both)
     github.py        GitHub (downloads a public project as it is right now), find_links
     work_history.py  WorkHistory (how a project was built: commits, added lines, issues, pull requests)
     submitted_files.py SubmittedFiles (the files of a submission, to read on the site)
-    gradebook.py     ExamService, Gradebook (weights and the weighted grade)
+    gradebook.py     ExamService, Gradebook (weights, the weighted grade and the general average)
     tokens.py        TokenClock, AudioTokenService
     attendance.py    AttendanceService, AttendanceReport
     attendance_appeals.py AttendanceAppealService
     chat.py          ChatService, SenderMask, ReactionService, ReadReceiptService
+    chat_files.py    ChatFiles (pictures, videos and documents in the chat)
     chat_themes.py   ChatThemeService (wallpaper and message colour per user)
     polls.py         PollService
     requests.py      RequestService (requests to the admins)
@@ -86,7 +91,8 @@ moodleplus/
     projects.py      ProjectReader (which files of a whole project the AI gets, and in what order)
   blueprints/        thin routes: read the request, call a service, return a template or JSON
   text.py            shows formulas and code from left to right inside Hebrew text
-  static/js/         audio_emitter.js (AudioTokenEmitter), audio_listener.js (AudioTokenListener), chat.js and more
+  static/js/         audio_emitter.js (AudioTokenEmitter), audio_listener.js (AudioTokenListener), chat.js,
+                     glass_tabs.js (the glass tab bar) and more
 tests/               pytest tests for every service
 seed.py              demo data
 ```
@@ -102,7 +108,7 @@ python -m venv venv
 venv\Scripts\activate            # on Mac or Linux: source venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env           # on Mac or Linux: cp
-python seed.py --reset           # sample data: a lecturer, the students in data/students.csv, a course with content, assignments, chat and a poll
+python seed.py --reset           # sample data: a lecturer, the students in data/students.csv, a course with content, assignments, chat and a poll, and a finished course with final grades
 python run.py
 ```
 
@@ -184,4 +190,4 @@ If a phone can't pick up the signal, the lecturer can still mark that student as
 pytest -q
 ```
 
-There are 542 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.
+There are 656 tests, and they need no network and no models. They use a fake clock and fake transcription and LLM implementations, and cover, among other things, the 5-sample limit, audio code expiry and replay, the wrong-code lockout, manual marking, the migration of old attendance records, unique votes, one reaction per user, anonymity by role, feedback privacy, late and graded submissions, publishing grades, weighted grades, appeals, and permissions.

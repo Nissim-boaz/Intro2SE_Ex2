@@ -14,7 +14,7 @@
   {% else %}
   <section class="panel" id="weights">
     <h2 style="margin-bottom:6px">משקלים</h2>
-    <p class="muted small" style="margin-bottom:14px">כמה אחוזים כל ציון שווה מהציון הסופי. רכיב עם 0 לא נספר. הסטודנטים רואים את המשקלים.</p>
+    <p class="muted small" style="margin-bottom:14px">כמה אחוזים כל ציון שווה מהציון הסופי. רכיב עם 0 לא נספר. הסטודנטים רואים את המשקלים. כשיש לסטודנט ציון שפורסם בכל ה־100%, זה הציון הסופי שלו בקורס, והוא נכנס לממוצע הכללי שלו.</p>
     <form method="post" action="{{ url_for('grades.weights', course_id=course.id) }}" data-weights data-warn-unsaved>
       <ul class="list list-scroll">
         {% for c in components %}

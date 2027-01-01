@@ -41,5 +41,7 @@
 {% set rail = True %}{% include "courses/_tabbar.html" %}
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/chat_files.js') }}"></script>
+<script src="{{ url_for('static', filename='js/chat_camera.js') }}"></script>
 <script src="{{ url_for('static', filename='js/chat.js') }}"></script>
 {% endblock %}

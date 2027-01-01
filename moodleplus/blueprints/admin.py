@@ -103,7 +103,8 @@ def courses():
 @role_required("admin")
 def create_course():
     form = request.form
-    course = CourseService(get_db()).create(form.get("name", ""), form.get("code", ""), form.get("description", ""))
+    course = CourseService(get_db()).create(form.get("name", ""), form.get("code", ""), form.get("description", ""),
+                                            form.get("credits", ""))
     flash("הקורס נוצר. עכשיו אפשר לשייך אליו מרצה וסטודנטים", "success")
     return redirect(url_for("admin.course", course_id=course.id))
 
@@ -131,7 +132,8 @@ def course(course_id: int):
 @role_required("admin")
 def update_course(course_id: int):
     form = request.form
-    CourseService(get_db()).update(course_id, form.get("name", ""), form.get("code", ""), form.get("description", ""))
+    CourseService(get_db()).update(course_id, form.get("name", ""), form.get("code", ""), form.get("description", ""),
+                                   form.get("credits"))
     flash("השינויים נשמרו", "success")
     return redirect(url_for("admin.course", course_id=course_id))
 

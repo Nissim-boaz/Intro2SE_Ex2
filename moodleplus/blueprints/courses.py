@@ -1,16 +1,20 @@
 """The course list and the course page."""
 import time
 
-from flask import Blueprint, current_app, render_template
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 
 from ..db import get_db
 from ..security import current_user, login_required
 from ..services.assignments import AssignmentService
 from ..services.content import ContentService, FileStore
 from ..services.chat import ChatService, ReadReceiptService
+from ..services.chat_files import ChatFiles
 from ..services.courses import CourseService, EnrollmentService
+from ..services.gradebook import Gradebook
 from ..services.polls import PollService
 from ..services.recordings import RecordingService
+from ..services.meeting_requests import MeetingRequests
+from ..services.timetable import Meetings
 
 bp = Blueprint("courses", __name__)
 
@@ -18,12 +22,27 @@ bp = Blueprint("courses", __name__)
 @bp.get("/")
 @login_required
 def index():
-    """The courses the user takes part in, with each course's lecturers."""
+    """The courses the user takes part in, with each course's lecturers, and apart from them the ones that the user hid.
+    A student also sees the average, and a hidden course still counts in it."""
     db = get_db()
+    user = current_user()
     enrollments = EnrollmentService(db)
-    courses = enrollments.courses_for(current_user())
+    courses = enrollments.courses_for(user)
     lecturers = {c.id: enrollments.members(c.id, "lecturer") for c in courses}
-    return render_template("courses/index.html", courses=courses, lecturers=lecturers)
+    average = Gradebook(db).average(user, courses) if user.role == "student" else None
+    hidden = enrollments.hidden(user)
+    return render_template("courses/index.html", courses=[c for c in courses if c.id not in hidden],
+                           hidden=[c for c in courses if c.id in hidden], lecturers=lecturers, average=average)
+
+
+@bp.post("/courses/<int:course_id>/hide")
+@login_required
+def hide(course_id: int):
+    """Take a course off my home page, or bring it back."""
+    hidden = request.form.get("hidden") == "1"
+    EnrollmentService(get_db()).set_hidden(course_id, current_user(), hidden)
+    flash("הקורס הוסתר ממסך הבית שלך. אפשר להחזיר אותו למטה בעמוד" if hidden else "הקורס חזר למסך הבית", "success")
+    return redirect(url_for("courses.index"))
 
 
 @bp.get("/courses/<int:course_id>")
@@ -49,6 +68,8 @@ def show(course_id: int):
         role=role,
         can_manage=role in ("admin", "lecturer"),
         lecturers=enrollments.members(course_id, "lecturer"),
+        meetings=Meetings(db).of_course(course_id),
+        hours_waiting=MeetingRequests(db).count(course_id) if role in ("admin", "lecturer") else 0,
         blocks=ContentService(db, files).list(course_id),
     )
 
@@ -67,7 +88,8 @@ def _chat_context(course_id: int) -> dict:
     """The chat card: the last message and the unread count."""
     db = get_db()
     # Only the last message, for the card that leads to the chat. It goes through the same anonymous-sender masking
-    last = ChatService(db, poll_reader=PollService(db)).list_messages(course_id, current_user(), limit=1)
+    files = ChatFiles(db, FileStore(current_app.config["UPLOAD_DIR"]))
+    last = ChatService(db, poll_reader=PollService(db), files=files).list_messages(course_id, current_user(), limit=1)
     return {
         "chat_enabled": True,
         "chat_preview": last[0] if last else None,

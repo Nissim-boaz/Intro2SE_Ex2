@@ -4,6 +4,7 @@ import time
 
 from ..errors import Forbidden, NotFound, ValidationError
 from ..models import User
+from .chat_files import files_label
 
 ANONYMOUS_NAME = "אנונימי"
 DELETED_TEXT = "ההודעה נמחקה"
@@ -65,9 +66,10 @@ class SenderMask:
 class ChatService:
     """Sending, listing, searching, pinning, starring, muting and deleting chat messages."""
 
-    def __init__(self, db: sqlite3.Connection, poll_reader=None):
+    def __init__(self, db: sqlite3.Connection, poll_reader=None, files=None):
         self.db = db
         self.poll_reader = poll_reader  # PollService, to attach polls to messages
+        self.files = files              # ChatFiles, for messages with pictures, videos and documents
 
     def get_row(self, message_id: int):
         """The message's row, or NotFound."""
@@ -77,12 +79,13 @@ class ChatService:
         return row
 
     def send(self, course_id: int, sender: User, body: str, reply_to_id: int | None = None,
-             anonymous: bool = False, poll_id: int | None = None) -> int:
-        """Send a message (or post a poll). A student can't send while the chat is muted. Returns the new id."""
+             anonymous: bool = False, poll_id: int | None = None, uploads: list | None = None) -> int:
+        """Send a message, with or without files (or post a poll). A student can't send while the chat is muted.
+        Returns the new id."""
         if sender.role == "student" and self.is_locked(course_id):
             raise Forbidden(LOCKED_TEXT)
         body = (body or "").strip()
-        if not body and poll_id is None:
+        if not body and poll_id is None and not uploads:
             raise ValidationError("אי אפשר לשלוח הודעה ריקה")
         if len(body) > MAX_LENGTH:
             raise ValidationError(f"ההודעה ארוכה מדי. אפשר עד {MAX_LENGTH} תווים")
@@ -90,14 +93,18 @@ class ChatService:
             parent = self.get_row(reply_to_id)
             if parent["course_id"] != course_id:
                 raise ValidationError("אפשר להגיב רק להודעה מהקורס הזה")
+        saved = self.files.save(course_id, sender, uploads, anonymous) if uploads else []
         now = time.time()
         cur = self.db.execute(
             "INSERT INTO messages (course_id, sender_id, body, reply_to_id, is_anonymous, poll_id, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (course_id, sender.id, body, reply_to_id, 1 if anonymous else 0, poll_id, now, now),
         )
+        message_id = cur.lastrowid
+        if saved:
+            self.files.attach(message_id, saved)
         self.db.commit()
-        return cur.lastrowid
+        return message_id
 
     def list_messages(self, course_id: int, viewer: User, since: float | None = None, limit: int = 300,
                       from_id: int | None = None) -> list[dict]:
@@ -115,7 +122,9 @@ class ChatService:
         marks = ",".join("?" * len(ids))
         stars = {r[0] for r in self.db.execute(
             f"SELECT message_id FROM message_stars WHERE user_id = ? AND message_id IN ({marks})", [viewer.id, *ids])}
-        views = [self._view(r, viewer, reactions.get(r["id"]), replies.get(r["reply_to_id"])) for r in rows]
+        files = self._files_of(ids)
+        views = [self._view(r, viewer, reactions.get(r["id"]), replies.get(r["reply_to_id"]), files.get(r["id"], []))
+                 for r in rows]
         for v in views:
             v["starred"] = v["id"] in stars and not v["deleted"]
         return views
@@ -138,12 +147,16 @@ class ChatService:
         args.append(limit)
         return list(reversed(self.db.execute(sql, args).fetchall()))
 
+    def _files_of(self, message_ids: list[int]) -> dict:
+        """The files of each message that has some."""
+        return self.files.of(message_ids) if self.files else {}
+
     @staticmethod
-    def _brief(r, viewer: User) -> dict:
+    def _brief(r, viewer: User, files: list) -> dict:
         """A short form of a message for the starred and search lists, with the same anonymous-sender masking."""
         return {
             "id": r["id"],
-            "text": r["body"] or r["question"] or "",
+            "text": r["body"] or r["question"] or files_label(files),
             "is_poll": bool(r["question"]) and not r["body"],
             "created_at": r["created_at"],
             "mine": r["sender_id"] == viewer.id,
@@ -172,7 +185,8 @@ class ChatService:
             "WHERE s.user_id = ? AND m.course_id = ? AND m.deleted = 0 ORDER BY m.id DESC",
             (viewer.id, course_id),
         ).fetchall()
-        return [self._brief(r, viewer) for r in rows]
+        files = self._files_of([r["id"] for r in rows])
+        return [self._brief(r, viewer, files.get(r["id"], [])) for r in rows]
 
     # ---------- pinned messages (course lecturer only; the route checks who) ----------
     MAX_PINS = 3
@@ -205,10 +219,12 @@ class ChatService:
             "WHERE m.course_id = ? AND m.pinned_at > 0 AND m.deleted = 0 ORDER BY m.pinned_at DESC LIMIT ?",
             (course_id, self.MAX_PINS),
         ).fetchall()
+        files = self._files_of([r["id"] for r in rows])
         return [
             {
                 "id": r["id"],
-                "text": ("סקר: " + r["question"]) if r["question"] and not r["body"] else (r["body"] or "")[:200],
+                "text": ("סקר: " + r["question"]) if r["question"] and not r["body"]
+                        else (r["body"] or files_label(files.get(r["id"], [])))[:200],
                 "mine": r["sender_id"] == viewer.id,
                 "sender_name": SenderMask.name_for(viewer, r["sender_id"], r["sender_name"], bool(r["is_anonymous"])),
             }
@@ -217,7 +233,7 @@ class ChatService:
 
     # ---------- search ----------
     def search(self, course_id: int, viewer: User, query: str, limit: int = 50) -> list[dict]:
-        """Search the message text and the poll questions, newest first.
+        """Search the message text, the poll questions and the names of the documents, newest first.
 
         Only the content is searched, not the sender's name, so a search can't reveal who wrote an anonymous message.
         The results go through the same sender masking as the chat itself.
@@ -227,14 +243,20 @@ class ChatService:
             return []
         pattern = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         rows = self.db.execute(
-            "SELECT m.id, m.body, m.created_at, m.sender_id, m.is_anonymous, u.name AS sender_name, p.question "
+            "SELECT m.id, m.body, m.created_at, m.sender_id, m.is_anonymous, u.name AS sender_name, p.question, "
+            "(SELECT f.name FROM message_files f WHERE f.message_id = m.id AND f.width = 0 "
+            " AND f.name LIKE ? ESCAPE '\\' LIMIT 1) AS document "
             "FROM messages m JOIN users u ON u.id = m.sender_id LEFT JOIN polls p ON p.id = m.poll_id "
             "WHERE m.course_id = ? AND m.deleted = 0 "
-            "AND (m.body LIKE ? ESCAPE '\\' OR p.question LIKE ? ESCAPE '\\') "
+            "AND (m.body LIKE ? ESCAPE '\\' OR p.question LIKE ? ESCAPE '\\' OR document IS NOT NULL) "
             "ORDER BY m.id DESC LIMIT ?",
-            (course_id, pattern, pattern, limit),
+            (pattern, course_id, pattern, pattern, limit),
         ).fetchall()
-        return [self._brief(r, viewer) for r in rows]
+        results = [self._brief(r, viewer, []) for r in rows]
+        for result, r in zip(results, rows):
+            if r["document"] and query.lower() not in result["text"].lower():
+                result["text"] = r["document"]  # the words were found in the name of a document
+        return results
 
     # ---------- mute: only the lecturer and the admin may post ----------
     def is_locked(self, course_id: int) -> bool:
@@ -261,12 +283,16 @@ class ChatService:
             return
         self.db.execute("UPDATE messages SET deleted = 1, body = '', pinned_at = 0 WHERE id = ?", (message_id,))
         self.db.execute("DELETE FROM message_reactions WHERE message_id = ?", (message_id,))
+        paths = self.files.detach(message_id) if self.files else []
         touch_message(self.db, message_id)
         self.db.commit()
+        if paths:
+            self.files.remove(paths)
 
     # ---------- helpers ----------
-    def _view(self, r, viewer: User, reactions, reply) -> dict:
-        """One message as this viewer may see it: hidden sender details, reactions, the quoted reply and the poll."""
+    def _view(self, r, viewer: User, reactions, reply, files: list) -> dict:
+        """One message as this viewer may see it: hidden sender details, reactions, the quoted reply, the poll and
+        the files."""
         anonymous = bool(r["is_anonymous"])
         reveal = SenderMask.reveals_identity(viewer, anonymous)
         deleted = bool(r["deleted"])
@@ -282,6 +308,8 @@ class ChatService:
             "reply_to": None if deleted else reply,
             "reactions": {"summary": [], "mine": None} if deleted else (reactions or {"summary": [], "mine": None}),
             "poll": None,
+            "files": [f.view() for f in files],
+            "files_label": files_label(files),
             "can_delete": not deleted and (r["sender_id"] == viewer.id or viewer.is_admin),
             "pinned": bool(r["pinned_at"]) and not deleted,
         }
@@ -301,12 +329,13 @@ class ChatService:
             f"FROM messages m JOIN users u ON u.id = m.sender_id WHERE m.id IN ({marks})",
             ids,
         )
+        files = self._files_of(ids)
         out = {}
         for r in rows:
             if r["deleted"]:
                 body = DELETED_TEXT
             else:
-                body = r["body"] or ("סקר" if r["poll_id"] else "")
+                body = r["body"] or ("סקר" if r["poll_id"] else files_label(files.get(r["id"], [])))
             out[r["id"]] = {
                 "id": r["id"],
                 "sender_name": SenderMask.name_for(viewer, r["sender_id"], r["sender_name"], bool(r["is_anonymous"])),

@@ -9,6 +9,15 @@
     {% if lecturers %}{{ 'מרצה: ' if lecturers|length == 1 else 'מרצים: ' }}{{ lecturers|map(attribute='name')|join(', ') }}{% else %}עוד לא שויך מרצה{% endif %}
   </p>
   {% if course.description %}<p class="muted" style="max-width:62ch">{{ course.description }}</p>{% endif %}
+  {% if meetings or can_manage %}
+  <div class="course-hours small">
+    {% macro when(m) %}<li>יום {{ m.day_name }} {{ m.hours }}, {{ m.kind_label }}{% if m.place %}, {{ m.place }}{% endif %}</li>{% endmacro %}
+    {% if meetings %}<ul>{% for m in meetings[:3] %}{{ when(m) }}{% endfor %}</ul>{% endif %}
+    {% if meetings|length > 3 %}<details><summary>{{ (meetings|length - 3)|count_he('ועוד מועד אחד', 'מועדים נוספים') }}</summary><ul>{% for m in meetings[3:] %}{{ when(m) }}{% endfor %}</ul></details>{% endif %}
+    {% if can_manage %}<a href="{{ url_for('timetable.course_hours', course_id=course.id) }}">{% if user.is_admin %}{{ 'עריכת שעות הקורס' if meetings else 'הוספת שעות הקורס' }}{% else %}{{ 'בקשה לשינוי השעות' if meetings else 'בקשה להוספת שעות' }}{% endif %}</a>{% endif %}
+    {% if hours_waiting %}<span class="pill">שינוי ממתין לאישור</span>{% endif %}
+  </div>
+  {% endif %}
 </header>
 
 {% set rail = False %}
@@ -25,6 +34,7 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/content.js') }}"></script>
 <script src="{{ url_for('static', filename='js/chat_sheet.js') }}"></script>
+<script src="{{ url_for('static', filename='js/glass_tabs.js') }}"></script>
 {% if recordings is defined %}<script src="{{ url_for('static', filename='js/recordings.js') }}"></script>{% endif %}
 {% if attendance is defined and role == 'student' %}
 <script src="{{ url_for('static', filename='js/audio_protocol.js') }}"></script>

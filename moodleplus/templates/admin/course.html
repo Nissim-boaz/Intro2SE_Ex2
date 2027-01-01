@@ -16,6 +16,10 @@
     <form method="post" action="{{ url_for('admin.update_course', course_id=course.id) }}" class="form-grid" data-live-submit>
       <label>שם<input type="text" name="name" value="{{ course.name }}" required></label>
       <label>מספר קורס<input type="text" name="code" value="{{ course.code }}" dir="ltr"></label>
+      <label>נקודות זכות (לא חובה)
+        <input type="number" name="credits" min="0" max="40" step="any" inputmode="decimal" value="{{ course.credits|grade if course.credits else '' }}">
+        <span class="field-hint">לפיהן מחושב הממוצע הכללי של הסטודנטים</span>
+      </label>
       <label>תיאור קצר<textarea name="description" rows="3">{{ course.description }}</textarea></label>
       <button class="btn">שמור</button>
     </form>

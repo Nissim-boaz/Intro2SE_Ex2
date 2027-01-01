@@ -20,6 +20,8 @@ from moodleplus.services.content import ContentService, FileStore
 from moodleplus.services.courses import CourseService, EnrollmentService
 from moodleplus.services.gradebook import ExamService, Gradebook
 from moodleplus.services.polls import PollService
+from moodleplus.services.meeting_requests import MeetingRequests
+from moodleplus.services.timetable import Meetings
 from moodleplus.services.users import StudentImporter, UserService
 
 ROOT = Path(__file__).resolve().parent
@@ -48,8 +50,9 @@ def seed(db_path: str, reset: bool) -> None:
         "מבוא להנדסת תוכנה",
         "7036010",
         "עיצוב מונחה עצמים, UML, תבניות עיצוב ובדיקות. סמסטר א׳.",
+        credits="4",
     )
-    other = courses.create("מבני נתונים", "7027910", "רשימות, עצים, ערימות וגרפים.")
+    other = courses.create("מבני נתונים", "7027910", "רשימות, עצים, ערימות וגרפים.", credits="5")
     enroll = EnrollmentService(db)
     enroll.enroll_many(oop.id, [lecturer] + students)
     enroll.enroll_many(other.id, [lecturer] + students[:30])
@@ -60,6 +63,8 @@ def seed(db_path: str, reset: bool) -> None:
     _seed_assignments(db, oop.id, students)
     _seed_programs(db, oop.id, students)
     _seed_grades(db, oop.id, students)
+    _seed_finished_course(db, other.id, students[:30])
+    _seed_timetable(db, oop.id, other.id, demo_student, lecturer)
     print(f"נוצרו: אדמין ({admin.email}), מרצה, {len(students)} סטודנטים ו-2 קורסים.")
     print("להתחברות בדמו: MOCK_AUTH=1 ואז בחר תפקיד ומשתמש בעמוד ההתחברות.")
 
@@ -200,6 +205,35 @@ def _seed_grades(db, course_id, students) -> None:
     exams.set_published(quiz.id, True)
     Gradebook(db).set_weights(course_id, {c.key: "10" for c in Gradebook(db).components(course_id)
                                           if c.kind == "assignment"})
+
+
+def _seed_finished_course(db, course_id, students) -> None:
+    """A course that is over: all its grades are published, so its students have a final grade and an average."""
+    rng = random.Random(5)
+    exams = ExamService(db)
+    for title, kind, weight, lowest in (("בוחן אמצע", "quiz", "20", 70), ("מבחן סופי", "exam", "80", 58)):
+        exam = exams.create(course_id, title, kind, weight=weight)
+        exams.save_grades(exam.id, {st.id: str(rng.randint(lowest, 100)) for st in students})
+        exams.set_published(exam.id, True)
+
+
+def _seed_timetable(db, course_id, other_id, student, lecturer) -> None:
+    """The fixed hours of both courses, something that one student added, and a change that waits for an admin.
+    One of the two practice groups is at the same time as the other lecture, so there is something to hide."""
+    meetings = Meetings(db)
+    for course, kind, day, starts, ends, place in (
+        (course_id, "lecture", "0", "10:00", "13:00", "בניין 3"),
+        (course_id, "office", "1", "12:00", "13:00", ""),
+        (course_id, "practice", "2", "12:00", "13:00", "בניין 3, חדר 12"),
+        (course_id, "practice", "3", "09:00", "10:00", "בניין 3, חדר 12"),
+        (other_id, "lecture", "2", "10:00", "13:00", "בניין 8"),
+        (other_id, "practice", "4", "10:00", "11:30", "בניין 8, מעבדה 2"),
+    ):
+        meetings.add_to_course(course, kind, day, starts, ends, place)
+    meetings.add_own(student, "אימון", "3", "18:00", "19:30", "מרכז הספורט")
+    office = next(m for m in meetings.of_course(course_id) if m.kind == "office")
+    MeetingRequests(db).ask(course_id, lecturer, "change", office.id, kind="office", weekday="1", starts="13:00", ends="14:00",
+                            place="חדר 205")
 
 
 def _seed_chat(db, course_id, lecturer, students) -> None:

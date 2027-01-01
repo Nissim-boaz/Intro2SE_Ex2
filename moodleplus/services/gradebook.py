@@ -14,13 +14,14 @@ from datetime import date
 from typing import Callable
 
 from ..errors import NotFound, ValidationError
-from ..models import User
+from ..models import Course, User
 from .assignments import HEBREW_MONTHS
 from .users import StudentImporter, UserService
 
 KINDS = {"exam": "מבחן", "quiz": "בוחן", "assignment": "מטלה"}
 GRADE_KEYS = ("grade", "score", "mark", "ציון", "ציון סופי")
 TOTAL_WEIGHT = 100
+WHOLE = 99.9     # from here the grade is complete: three equal parts are often written as 33.3 each
 PASS_GRADE = 60  # below this the grade shows in red
 
 
@@ -378,6 +379,20 @@ class GradeRow:
         total = sum(c.component.weight * c.grade for c in self.cells if c.grade is not None)
         return round(total / self.covered, 1)
 
+    @property
+    def final(self) -> float | None:
+        """The final grade of the course, or None as long as a part of it has no grade yet."""
+        return self.weighted if round(self.covered, 2) >= WHOLE else None
+
+
+@dataclass(frozen=True)
+class Average:
+    """A student's average over the courses that already have a final grade."""
+
+    finals: dict[int, float]  # course id -> the final grade
+    value: float
+    by_credits: bool
+
 
 class Gradebook:
     """The course's grades as a whole: the components, their weights, the lecturer's table and a student's own view."""
@@ -441,6 +456,21 @@ class Gradebook:
                 g = exams.get(c.id)
                 cells.append(Cell(c, g.grade if g else None, g))
         return GradeRow(None, cells)
+
+    def average(self, student: User, courses: list[Course]) -> Average | None:
+        """The average of the student's final grades. A course starts to count only when its final grade is complete,
+        and until the first one there is no average. Courses count by their credits, and if the credits of one of them
+        aren't known, they all count the same.
+        """
+        finals = {c.id: self.for_student(c.id, student.id).final for c in courses}
+        finals = {course_id: grade for course_id, grade in finals.items() if grade is not None}
+        if not finals:
+            return None
+        credits = {c.id: c.credits for c in courses if c.id in finals}
+        by_credits = all(credits.values())
+        weights = credits if by_credits else dict.fromkeys(finals, 1)
+        total = sum(grade * weights[course_id] for course_id, grade in finals.items())
+        return Average(finals, round(total / sum(weights.values()), 1), by_credits)
 
     def table(self, course_id: int) -> tuple[list[Component], list[GradeRow]]:
         """For the lecturer: all students against all components, including grades not published yet."""

@@ -15,8 +15,10 @@
   {% set g = grades.mine %}
   <div class="grade-total">
     <div class="grow">
-      <strong>{{ 'ציון משוקלל' if g.covered >= 100 else 'ציון משוקלל עד כה' }}</strong>
-      <span class="xsmall muted">מבוסס על {{ g.covered|grade }}% מהציון הסופי</span>
+      {% if g.final is not none %}<strong>ציון סופי</strong>
+      <span class="xsmall muted">כל הציונים של הקורס פורסמו</span>
+      {% else %}<strong>ציון משוקלל עד כה</strong>
+      <span class="xsmall muted">מבוסס על {{ g.covered|grade }}% מהציון הסופי</span>{% endif %}
     </div>
     <span class="grade-total-num tone-{{ g.weighted|tone }}">{{ g.weighted|grade }}</span>
   </div>

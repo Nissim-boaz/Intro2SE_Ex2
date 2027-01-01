@@ -4,6 +4,20 @@ import sqlite3
 from ..errors import Forbidden, NotFound, ValidationError
 from ..models import Course, User
 
+MAX_CREDITS = 40
+
+
+def parse_credits(value) -> float:
+    """'3.5' or '3,5' -> 3.5. Empty -> 0, for a course whose credits nobody wrote."""
+    text = str(value if value is not None else "").strip().replace(",", ".")
+    try:
+        number = float(text or 0)
+    except ValueError:
+        number = -1
+    if not 0 <= number <= MAX_CREDITS:  # nan fails here too
+        raise ValidationError(f"נקודות הזכות צריכות להיות מספר בין 0 ל-{MAX_CREDITS}")
+    return round(number, 2)
+
 
 class CourseService:
     """Create, read, update and delete courses."""
@@ -22,25 +36,26 @@ class CourseService:
         """All courses, by name."""
         return [Course.from_row(r) for r in self.db.execute("SELECT * FROM courses ORDER BY name")]
 
-    def create(self, name: str, code: str = "", description: str = "") -> Course:
-        """Create a course. The name is required."""
+    def create(self, name: str, code: str = "", description: str = "", credits="") -> Course:
+        """Create a course. Only the name is required."""
         if not name.strip():
             raise ValidationError("צריך לתת לקורס שם")
         cur = self.db.execute(
-            "INSERT INTO courses (name, code, description) VALUES (?, ?, ?)",
-            (name.strip(), code.strip(), description.strip()),
+            "INSERT INTO courses (name, code, description, credits) VALUES (?, ?, ?, ?)",
+            (name.strip(), code.strip(), description.strip(), parse_credits(credits)),
         )
         self.db.commit()
         return self.get(cur.lastrowid)
 
-    def update(self, course_id: int, name: str, code: str, description: str) -> Course:
-        """Change a course's name, code and description."""
-        self.get(course_id)
+    def update(self, course_id: int, name: str, code: str, description: str, credits=None) -> Course:
+        """Change a course's details. Credits that weren't sent (None) stay as they were."""
+        course = self.get(course_id)
         if not name.strip():
             raise ValidationError("צריך לתת לקורס שם")
         self.db.execute(
-            "UPDATE courses SET name = ?, code = ?, description = ? WHERE id = ?",
-            (name.strip(), code.strip(), description.strip(), course_id),
+            "UPDATE courses SET name = ?, code = ?, description = ?, credits = ? WHERE id = ?",
+            (name.strip(), code.strip(), description.strip(),
+             course.credits if credits is None else parse_credits(credits), course_id),
         )
         self.db.commit()
         return self.get(course_id)
@@ -108,6 +123,19 @@ class EnrollmentService:
                 (user.id,),
             )
         return [Course.from_row(r) for r in rows]
+
+    def hidden(self, user: User) -> set[int]:
+        """The ids of the courses that the user chose not to see on the home page."""
+        return {r[0] for r in self.db.execute("SELECT course_id FROM hidden_courses WHERE user_id = ?", (user.id,))}
+
+    def set_hidden(self, course_id: int, user: User, hidden: bool) -> None:
+        """Take the card of a course off this user's home page, or bring it back. Nothing else changes in the course."""
+        self.require_member(course_id, user)
+        if hidden:
+            self.db.execute("INSERT OR IGNORE INTO hidden_courses (user_id, course_id) VALUES (?, ?)", (user.id, course_id))
+        else:
+            self.db.execute("DELETE FROM hidden_courses WHERE user_id = ? AND course_id = ?", (user.id, course_id))
+        self.db.commit()
 
     def role_in(self, course_id: int, user: User) -> str | None:
         """The user's role in the course: "admin", "lecturer", "student", or None if they aren't a member."""

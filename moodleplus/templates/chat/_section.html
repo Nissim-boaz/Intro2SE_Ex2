@@ -8,7 +8,7 @@
     {% if chat_preview %}
     <span class="chat-card-last">
       <strong>{{ 'אתה' if chat_preview.mine else chat_preview.sender_name }}:</strong>
-      {% if chat_preview.deleted %}ההודעה נמחקה{% elif chat_preview.poll %}סקר: {{ chat_preview.poll.question }}{% else %}{{ chat_preview.body }}{% endif %}
+      {% if chat_preview.deleted %}ההודעה נמחקה{% elif chat_preview.poll %}סקר: {{ chat_preview.poll.question }}{% else %}{{ chat_preview.body or chat_preview.files_label }}{% endif %}
     </span>
     {% else %}
     <span class="chat-card-last">עוד אין הודעות. אפשר לפתוח את השיחה הראשונה.</span>

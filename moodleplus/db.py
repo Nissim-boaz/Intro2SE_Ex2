@@ -36,6 +36,7 @@ ADDED_COLUMNS = {
     ("messages", "pinned_at"): "REAL NOT NULL DEFAULT 0",
     ("polls", "anonymous"): "INTEGER NOT NULL DEFAULT 1",
     ("courses", "chat_locked"): "INTEGER NOT NULL DEFAULT 0",
+    ("courses", "credits"): "REAL NOT NULL DEFAULT 0",
     # Recordings from before the draft step stay visible to students.
     # New recordings are saved as drafts, because RecordingService.create inserts published=0 explicitly
     ("recordings", "published"): "INTEGER NOT NULL DEFAULT 1",

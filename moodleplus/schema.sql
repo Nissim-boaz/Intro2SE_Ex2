@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS courses (
     name        TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     chat_locked INTEGER NOT NULL DEFAULT 0,  -- 1: רק מרצה ומנהל שולחים הודעות בצ׳אט
+    credits     REAL NOT NULL DEFAULT 0,     -- נקודות זכות, בשביל הממוצע הכללי. 0: לא נכתב
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -22,6 +23,64 @@ CREATE TABLE IF NOT EXISTS enrollments (
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     role        TEXT NOT NULL CHECK (role IN ('lecturer', 'student')),
     PRIMARY KEY (course_id, user_id)
+);
+
+-- קורסים שמשתמש הסתיר ממסך הבית שלו. אישי, והוא נשאר בקורס
+CREATE TABLE IF NOT EXISTS hidden_courses (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    course_id   INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, course_id)
+);
+
+-- שעות קבועות בשבוע: של קורס (course_id), או משהו שמשתמש הוסיף למערכת השעות שלו ורק הוא רואה (user_id)
+CREATE TABLE IF NOT EXISTS meetings (
+    id          INTEGER PRIMARY KEY,
+    course_id   INTEGER REFERENCES courses(id) ON DELETE CASCADE,
+    user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL DEFAULT '',  -- רק במה שמשתמש הוסיף. לקורס יש שם משלו
+    kind        TEXT NOT NULL DEFAULT '',  -- רק בקורס: lecture | practice | lab | office
+    weekday     INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),  -- 0 הוא יום ראשון
+    starts      TEXT NOT NULL,             -- '10:00'. ריק במה שלוקח ימים שלמים, מהיום הראשון עד האחרון
+    ends        TEXT NOT NULL,
+    place       TEXT NOT NULL DEFAULT '',
+    first_on    TEXT NOT NULL DEFAULT '',  -- רק במה שמשתמש הוסיף: היום הראשון והאחרון. ריק הוא כל שבוע, ואותו יום בשניהם הוא פעם אחת
+    last_on     TEXT NOT NULL DEFAULT '',
+    uid         TEXT NOT NULL DEFAULT '',  -- המזהה ביומן שממנו האירוע יובא. ריק במה שנכתב באתר
+    CHECK ((course_id IS NULL) != (user_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS ix_meetings_course ON meetings (course_id);
+CREATE INDEX IF NOT EXISTS ix_meetings_user ON meetings (user_id);
+
+-- שינוי בשעות של קורס שמרצה ביקש ומחכה למנהל המערכת. אחרי אישור השורה נמחקת, ואחרי דחייה היא נשארת עד שהמרצה מסיר אותה
+CREATE TABLE IF NOT EXISTS meeting_requests (
+    id          INTEGER PRIMARY KEY,
+    course_id   INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,     -- מי ביקש
+    action      TEXT NOT NULL CHECK (action IN ('add', 'change', 'delete')),
+    meeting_id  INTEGER REFERENCES meetings(id) ON DELETE CASCADE,           -- ריק בבקשה להוסיף
+    kind        TEXT NOT NULL,                 -- מכאן ועד place: השעות שהמרצה רוצה
+    weekday     INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    starts      TEXT NOT NULL,
+    ends        TEXT NOT NULL,
+    place       TEXT NOT NULL DEFAULT '',
+    rejected    INTEGER NOT NULL DEFAULT 0,
+    answer      TEXT NOT NULL DEFAULT '',      -- הסיבה לדחייה, אם נכתבה
+    created_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_meeting_requests_course ON meeting_requests (course_id);
+CREATE INDEX IF NOT EXISTS ix_meeting_requests_meeting ON meeting_requests (meeting_id);
+
+-- הקישור האישי שדרכו יומן אחר קורא את המערכת. מי שיש לו את הקישור רואה אותה בלי להתחבר
+CREATE TABLE IF NOT EXISTS calendar_links (
+    user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    token       TEXT NOT NULL UNIQUE
+);
+
+-- שעות של קורס שמשתמש הסתיר מהמערכת שלו, למשל קבוצת תרגול אחרת. אישי: אצל אחרים הן נשארות
+CREATE TABLE IF NOT EXISTS hidden_meetings (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    meeting_id  INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, meeting_id)
 );
 
 CREATE TABLE IF NOT EXISTS content_blocks (
@@ -124,6 +183,20 @@ CREATE TABLE IF NOT EXISTS messages (
     updated_at   REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_messages_course_updated ON messages (course_id, updated_at);
+
+-- תמונות, סרטונים ומסמכים שנשלחו בהודעה. width ו-height יש רק לתמונה ולסרטון, ובמסמך הם 0
+CREATE TABLE IF NOT EXISTS message_files (
+    id          INTEGER PRIMARY KEY,
+    message_id  INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,                 -- השם שרואים בצ׳אט. בהודעה אנונימית זה שם כללי, והשם המקורי לא נשמר
+    path        TEXT NOT NULL,                 -- יחסית ל-UPLOAD_DIR
+    size        INTEGER NOT NULL,
+    width       INTEGER NOT NULL DEFAULT 0,
+    height      INTEGER NOT NULL DEFAULT 0,
+    poster      TEXT NOT NULL DEFAULT '',      -- תמונת השער של סרטון, יחסית ל-UPLOAD_DIR. ריק אם זה לא סרטון
+    seconds     REAL NOT NULL DEFAULT 0        -- אורך הסרטון
+);
+CREATE INDEX IF NOT EXISTS ix_message_files_message ON message_files (message_id);
 
 -- מי קרא איזו הודעה ומתי (וי כחול)
 CREATE TABLE IF NOT EXISTS message_reads (

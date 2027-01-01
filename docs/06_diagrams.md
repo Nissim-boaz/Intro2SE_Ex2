@@ -89,7 +89,7 @@ classDiagram
 %%{init: {"themeVariables": {"fontSize": "13px"}}}%%
 classDiagram
   class ChatService {
-    +send(course_id, sender, body, reply_to_id, anonymous, poll_id) int
+    +send(course_id, sender, body, reply_to_id, anonymous, poll_id, uploads) int
     +list_messages(course_id, viewer, since) list
     +delete(message_id, user)
     +set_pinned(message_id, pinned)
@@ -114,7 +114,15 @@ classDiagram
     +vote(poll_id, user, option_id)
     +results(poll_id, viewer) dict
   }
+  class ChatFiles {
+    +save(course_id, sender, uploads, anonymous) list
+    +attach(message_id, saved)
+    +of(message_ids) dict
+    +get(message_id, file_id) ChatFile
+    +remove(paths)
+  }
   ChatService --> SenderMask : hides anonymous senders
+  ChatService --> ChatFiles : pictures, videos and documents
   ChatService --> PollService : poll results inside messages
   PollService ..> ChatService : a poll is posted as a message
 ```
@@ -278,6 +286,7 @@ classDiagram
   class Gradebook {
     +set_weights(course_id, weights) float
     +for_student(course_id, student_id) GradeRow
+    +average(student, courses) Average
     +table(course_id) tuple
     +to_csv(course_id) bytes
   }
@@ -360,13 +369,14 @@ classDiagram
     +verify(credential) dict
   }
   class CourseService {
-    +create(name, code, description) Course
+    +create(name, code, description, credits) Course
   }
   class EnrollmentService {
     +enroll(course_id, user)
     +role_in(course_id, user) str
     +require_member(course_id, user) str
     +require_manager(course_id, user)
+    +set_hidden(course_id, user, hidden)
   }
   class ContentService {
     +add(course_id, kind, title, body, url, file_name, file_data) ContentBlock
@@ -380,6 +390,87 @@ classDiagram
   SignupService --> UserService
   ContentService --> FileStore
 ```
+
+### Timetable
+```mermaid
+%%{init: {"themeVariables": {"fontSize": "13px"}}}%%
+classDiagram
+  class Meeting {
+    +id
+    +course_id
+    +kind
+    +weekday
+    +starts
+    +ends
+    +place
+    +first_on
+    +last_on
+    +is_own() bool
+    +is_on(day) bool
+  }
+  class Meetings {
+    +of_course(course_id) list
+    +of_user(user) tuple
+    +add_to_course(course_id, kind, weekday, starts, ends, place) Meeting
+    +add_own(user, title, weekday, starts, ends, place, repeat, on) Meeting
+    +set_hidden(user, meeting_id, hidden) Meeting
+  }
+  class MeetingRequests {
+    +ask(course_id, user, action, meeting_id) MeetingRequest
+    +approve(id)
+    +reject(id, answer)
+  }
+  class CalendarExport {
+    +everything(user) bytes
+    +one(user, kind, id) Event
+    +new_token(user) str
+  }
+  class CalendarImport {
+    +add(user, data) Report
+    +clear(user)
+  }
+  class Timetable {
+    +day(user, day) OneDay
+    +week(user, day) Week
+    +month(user, day) Month
+  }
+  class Week {
+    +days
+    +hours
+    +hidden
+  }
+  class Day {
+    +date
+    +slots
+    +dues
+  }
+  class Slot {
+    +meeting
+    +top
+    +length
+    +lane
+  }
+  class Due {
+    +course
+    +assignment
+    +submission
+    +exam
+  }
+  Meetings ..> Meeting
+  Timetable --> Meetings : hours
+  Timetable --> AssignmentService : due dates and submissions
+  Timetable ..> ExamService : exams
+  Timetable ..> Week : builds
+  MeetingRequests --> Meetings : changes after approval
+  CalendarExport --> Meetings : hours
+  CalendarExport --> AssignmentService : due dates
+  CalendarImport ..> Meeting : adds
+  Week "1" *-- "7" Day
+  Day "1" *-- "*" Slot
+  Day "1" *-- "*" Due
+  Slot --> Meeting
+```
+A meeting belongs to a course, or to the one user who added it. `of_user` returns two lists: what the user sees, and what the user chose to hide. `OneDay` and `Month` are built from the same `Day` as `Week`.
 
 ## Sequence diagrams
 

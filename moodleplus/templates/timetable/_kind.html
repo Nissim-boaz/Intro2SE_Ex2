@@ -1,0 +1,7 @@
+{% macro kind_field(chosen="lecture") %}
+<label>סוג
+  <select name="kind">
+    {% for key, label in kinds.items() %}<option value="{{ key }}" {% if key == chosen %}selected{% endif %}>{{ label }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}
