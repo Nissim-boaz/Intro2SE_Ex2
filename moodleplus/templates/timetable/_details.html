@@ -1,0 +1,55 @@
+{# What opens when something in the calendar is pressed. Each thing on the page is here once, and calendar_sheets.js puts it in the window
+   and writes the day in [data-day-line]: the same lecture is on many days #}
+{% from "assignments/_status.html" import student_status %}
+{% macro other_calendar(kind, id) %}
+<details class="sheet-more">
+  <summary class="sheet-row">הוספה ליומן אחר</summary>
+  <a class="sheet-row" href="{{ url_for('timetable.event', kind=kind, item_id=id) }}?to=google" target="_blank" rel="noopener">גוגל יומן</a>
+  <a class="sheet-row" href="{{ url_for('timetable.event', kind=kind, item_id=id) }}">יומן האייפון או המחשב</a>
+</details>
+{% endmacro %}
+{% for item in page.items %}
+<template id="item-{{ item.key }}">
+  {% if item.course is defined %}
+  <h2>{{ item.title }}</h2>
+  <p class="event-when"><span data-day-line></span>{% if item.assignment %}<span>להגשה עד {{ item.hour }}</span>{% endif %}</p>
+  {% if item.assignment and user.role == 'student' %}<p>{{ student_status(item.assignment, item.submission, now, item.zero) }}</p>{% endif %}
+  <div class="sheet-group">
+    <div class="sheet-row"><span>יומן</span><b><i class="cal-dot{{ tone(item) }}"></i>{{ item.course.name }}</b></div>
+    <div class="sheet-row"><span>סוג</span><b>{{ 'מטלה' if item.assignment else item.exam.kind_label }}</b></div>
+  </div>
+  <div class="sheet-group">
+    {% if item.assignment %}<a class="sheet-row" href="{{ url_for('assignments.show', assignment_id=item.assignment.id) }}">לעמוד המטלה</a>
+    {% else %}<a class="sheet-row" href="{{ url_for('courses.show', course_id=item.course.id) }}#assignments">לעמוד הקורס</a>{% endif %}
+    {{ other_calendar('assignment' if item.assignment else 'exam', (item.assignment or item.exam).id) }}
+  </div>
+
+  {% else %}{% set m = item %}{% set asks = not m.is_own and not user.is_admin %}
+  {% if m.is_own %}
+  <button type="button" class="sheet-edit" data-title="עריכה" data-edit='{{ {"id": m.id, "title": m.title, "place": m.place, "all_day": m.all_day, "on": m.first_on, "until": m.last_on if m.repeat == "none" else "", "starts": m.starts, "ends": m.ends, "repeat": m.repeat, "repeat_until": m.last_on if m.repeat != "none" else "", "notes": m.notes}|tojson }}'>ערוך</button>
+  {% elif user.role != 'student' %}
+  <button type="button" class="sheet-edit" data-title="{{ 'בקשה לשינוי שעות' if asks else 'עריכה' }}" data-edit='{{ {"id": m.id, "calendar": m.calendar, "title": m.title, "kind": m.kind, "place": m.place, "starts": m.starts, "ends": m.ends}|tojson }}'>{{ 'בקש שינוי' if asks else 'ערוך' }}</button>
+  {% endif %}
+  <h2>{{ m.title }}</h2>
+  {% if m.place %}<p class="event-place">{{ m.place }}</p>{% endif %}
+  <p class="event-when">{% if m.all_day and m.repeat == 'none' and m.first_on != m.last_on %}<span>{{ m.hours }}</span>{% else %}<span data-day-line></span><span>{{ m.hours }}</span>{% endif %}{% if m.repeat_label %}<span>{{ m.repeat_label }}</span>{% endif %}</p>
+  <div class="sheet-group">
+    <div class="sheet-row"><span>יומן</span><b><i class="cal-dot{{ tone(m) }}"></i>{{ 'האישי שלי' if m.calendar == 'mine' else 'מיומנים אחרים' if m.is_own else m.title }}</b></div>
+    {% if m.kind %}<div class="sheet-row"><span>סוג</span><b>{{ m.kind_label }}</b></div>{% endif %}
+    {% if m.notes %}<div class="sheet-row is-long"><span>הערות</span><p>{{ m.notes }}</p></div>{% endif %}
+  </div>
+  <div class="sheet-group">
+    {% if not m.is_own %}<a class="sheet-row" href="{{ url_for('courses.show', course_id=m.course_id) }}">לעמוד הקורס</a>{% endif %}
+    {{ other_calendar('meeting', m.id) }}
+    {% if not m.is_own %}
+    <form method="post" action="{{ url_for('timetable.hide', meeting_id=m.id) }}" data-quiet><input type="hidden" name="hidden" value="1"><button class="sheet-row">הסתר אצלי</button></form>
+    {% endif %}
+  </div>
+  {% if m.is_own or user.role != 'student' %}
+  <form method="post" action="{{ url_for('timetable.delete', meeting_id=m.id) }}" class="sheet-group" data-quiet data-confirm="{% if m.is_own %}למחוק את ״{{ m.title }}״{{ ' ואת כל החזרות שלו' if m.repeat != 'none' }}?{% else %}{{ 'לבקש למחוק' if asks else 'למחוק' }} את ״{{ m.kind_label }}״ ביום {{ m.day_name }} אצל כל מי שבקורס?{% endif %}"{% if asks %} data-confirm-ok="שלח בקשה"{% endif %}>
+    <button class="sheet-row is-danger">{{ 'מחק אירוע' if m.is_own else 'בקש למחוק' if asks else 'מחק את השעות' }}</button>
+  </form>
+  {% endif %}
+  {% endif %}
+</template>
+{% endfor %}

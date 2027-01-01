@@ -91,6 +91,12 @@ ADDED_COLUMNS = {
     ("submissions", "ai_read"): "TEXT NOT NULL DEFAULT ''",
     ("submissions", "ai_alert"): "TEXT NOT NULL DEFAULT ''",
     ("submissions", "ai_weak"): "INTEGER NOT NULL DEFAULT 0",
+    ("meetings", "repeat"): "TEXT NOT NULL DEFAULT 'week'",
+    ("meetings", "notes"): "TEXT NOT NULL DEFAULT ''",
+}
+# What to fix in the old rows right after a column is added, when one default isn't right for all of them
+AFTER_ADDING = {
+    ("meetings", "repeat"): "UPDATE meetings SET repeat = 'none' WHERE starts = '' OR (first_on != '' AND first_on = last_on)",
 }
 
 
@@ -100,6 +106,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and column not in cols:  # no cols = the table doesn't exist yet; the schema creates it whole
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+            if (table, column) in AFTER_ADDING:
+                conn.execute(AFTER_ADDING[table, column])
 
 
 def _align_enrollment_roles(conn: sqlite3.Connection) -> None:

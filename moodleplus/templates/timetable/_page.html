@@ -1,0 +1,121 @@
+{# One page of the calendar: a day, a week, a month, a year or a list. calendar.js brings only this when moving to another date #}
+{% from "timetable/_cal.html" import icon, tone, mark, under, chip, rows with context %}
+{% set at = page.focus.isoformat() %}
+{% set months = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'] %}
+{% macro to(view, day) %}{{ url_for('timetable.show', view=view, day=day) }}{% endmacro %}
+{% set one = {'day': 'היום', 'week': 'השבוע', 'month': 'החודש', 'year': 'השנה'}.get(page.view) %}
+<div class="cal-page is-{{ page.view }}" data-view="{{ page.view }}" data-day="{{ at }}" data-today="{{ page.today }}" data-opens="{{ page.opens_at }}"
+     {% if one %}data-previous="{{ to(page.view, page.previous) }}" data-next="{{ to(page.view, page.next) }}"{% endif %}>
+  <header class="cal-head">
+    <div class="cal-bar">
+      {% if page.view in ('day', 'week') %}<a class="cal-up cal-glass" href="{{ to('month', at) }}">{{ icon('back', 18) }}{{ months[page.focus.month - 1] }}</a>
+      {% elif page.view == 'month' %}<a class="cal-up cal-glass" href="{{ to('year', at) }}">{{ icon('back', 18) }}{{ page.focus.year }}</a>{% endif %}
+      <h1 class="cal-title{{ ' is-now' if page.is_current and page.view == 'year' }}">{{ 'חיפוש' if words else page.label }}</h1>
+      {% if one %}
+      <nav class="cal-move" aria-label="מעבר בין תאריכים">
+        <a class="icon-btn" href="{{ to(page.view, page.previous) }}" aria-label="{{ one }} הקודם" title="{{ one }} הקודם">{{ icon('back', 18) }}</a>
+        <a class="cal-now-btn" href="{{ url_for('timetable.show', view=page.view) }}" data-today-btn>היום</a>
+        <a class="icon-btn" href="{{ to(page.view, page.next) }}" aria-label="{{ one }} הבא" title="{{ one }} הבא">{{ icon('next', 18) }}</a>
+      </nav>
+      {% endif %}
+      <div class="cal-tools cal-glass">
+        <button type="button" class="icon-btn only-wide" data-calendars aria-label="יומנים" title="יומנים">{{ icon('calendars') }}</button>
+        <a class="icon-btn" href="{{ url_for('timetable.show', view='list') }}" data-search aria-label="חיפוש" title="חיפוש">{{ icon('search') }}</a>
+        <button type="button" class="icon-btn" data-new aria-label="אירוע חדש" title="אירוע חדש">{{ icon('plus') }}</button>
+      </div>
+    </div>
+    {% if page.view in ('day', 'week') %}
+    <div class="cal-window cal-strip-window">
+      <nav class="cal-strip" data-lane="strip" data-week="{{ page.strip[0] }}" aria-label="ימי השבוע">
+        {% for d in page.strip %}
+        <a href="{{ to('day', d.isoformat()) }}"{% if d == page.today %} class="is-today"{% endif %}{% if page.view == 'day' and d == page.focus %} aria-current="date"{% endif %} aria-label="יום {{ days[loop.index0] }}, {{ d.day }}.{{ d.month }}"><span class="only-narrow">{{ 'אבגדהוש'[loop.index0] }}׳</span><span class="only-wide">{{ days[loop.index0] }}</span><b>{{ d.day }}</b></a>
+        {% endfor %}
+      </nav>
+    </div>
+    <div class="cal-window cal-whole-window">
+      <div class="cal-whole" data-lane="whole" style="--days:{{ page.days|length }}">{% for bar in page.bars %}{{ chip(bar, page.days) }}{% endfor %}</div>
+    </div>
+    {% endif %}
+    {% if no_hours and page.view in ('day', 'week', 'month') %}
+    <p class="cal-note">{% if user.role != 'student' %}עוד אין שעות לקורסים. לחיצה על הפלוס מוסיפה אותן{% elif calendars|length > 1 %}עוד אין שעות לקורסים שלך. כשיתווספו, הן יופיעו כאן{% else %}כשתשויך לקורס, השעות שלו יופיעו כאן{% endif %}</p>
+    {% endif %}
+  </header>
+
+  {% if page.view in ('day', 'week') %}
+  <div class="cal-scroll" data-swipe>
+    <div class="cal-grid" style="--days:{{ page.days|length }}">
+      <div class="cal-hours" aria-hidden="true">{% for h in range(24) %}<span>{{ '%02d:00'|format(h) }}</span>{% endfor %}</div>
+      <div class="cal-window">
+        <div class="cal-days" data-lane="days">
+          {% for day in page.days %}
+          <section class="cal-col{{ ' is-today' if day.is_today }}" data-date="{{ day.date }}" data-label="{{ day.label }}" aria-label="{{ day.label }}">
+            {% for s in day.slots %}{% set m = s.meeting %}
+            <button type="button" class="cal-event{{ tone(m) }}" style="--top:{{ s.top }};--len:{{ s.length }};--lane:{{ s.lane }};--lanes:{{ s.lanes }}" data-item="{{ m.key }}"{% if m.is_own %} data-move="{{ url_for('timetable.move', meeting_id=m.id) }}"{% endif %}>
+              <strong>{{ m.title }}</strong>{% set more = under(m)|trim %}{% if more %}<span>{{ more }}</span>{% endif %}<time>{{ m.hours }}</time>
+            </button>
+            {% endfor %}
+          </section>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {% elif page.view == 'month' %}
+  <div class="cal-letters" aria-hidden="true">{% for name in days %}<span><span class="only-narrow">{{ 'אבגדהוש'[loop.index0] }}׳</span><span class="only-wide">{{ name }}</span></span>{% endfor %}</div>
+  <div class="cal-scroll">
+    <div class="cal-window" data-swipe>
+      <div class="cal-month" data-lane="month">
+        {% for week in page.rows %}
+        <div class="cal-week">
+          {% for day in week.days %}{% set n = day.dues|length + day.all_day|length + day.slots|length %}{% set inside = day.date.month == page.focus.month %}
+          <a class="cal-cell{{ '' if inside else ' is-outside' }}{{ ' is-today' if day.is_today }}" style="grid-column:{{ loop.index }}" href="{{ to('day' if inside else 'month', day.date.isoformat()) }}" data-date="{{ day.date }}"{% if day.date == page.focus %} aria-current="date"{% endif %} aria-label="{{ day.label }}, {{ n|count_he('אירוע אחד', 'אירועים') if n else 'אין אירועים' }}"><b>{{ day.date.day }}</b></a>
+          {% endfor %}
+          {% for bar in week.bars %}{{ chip(bar, week.days) }}{% endfor %}
+          {% for n in week.more %}{% if n %}<span class="cal-more" style="grid-column:{{ loop.index }}">עוד {{ n }}</span>{% endif %}{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="cal-agendas">
+      {% for day in page.days if day.date.month == page.focus.month %}
+      <section class="cal-agenda" data-date="{{ day.date }}" data-label="{{ day.label }}"{% if day.date != page.focus %} hidden{% endif %}>
+        <h2><a href="{{ to('day', day.date.isoformat()) }}">יום {{ day.name }}, {{ day.date.day }} ב{{ months[day.date.month - 1] }}</a></h2>
+        {% if day.is_empty %}<p class="muted">אין אירועים</p>{% else %}{{ rows(day) }}{% endif %}
+      </section>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% elif page.view == 'year' %}
+  <div class="cal-scroll" data-swipe>
+    <div class="cal-window">
+      <div class="cal-year" data-lane="year">
+        {% for m in page.months %}
+        <a class="cal-small{{ ' is-current' if m.is_current }}" href="{{ to('month', (page.today if m.is_current else m.first).isoformat()) }}" aria-label="{{ m.name }} {{ m.first.year }}">
+          <strong>{{ m.name }}</strong>
+          <span class="cal-numbers" aria-hidden="true">{% for n in range(1, m.length + 1) %}<i{% if loop.first %} style="grid-column-start:{{ m.blanks + 1 }}"{% endif %}{% if m.is_current and n == page.today.day %} class="is-today"{% endif %}>{{ n }}</i>{% endfor %}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  {% else %}
+  <div class="cal-scroll">
+    <div class="cal-results">
+      {% for day in page.days %}
+      <section class="cal-agenda" data-date="{{ day.date }}" data-label="{{ day.label }}">
+        <h2{% if day.is_today %} class="is-today"{% endif %}><a href="{{ to('day', day.date.isoformat()) }}">{{ 'היום, ' if day.is_today }}יום {{ day.name }}, {{ day.date.day }} ב{{ months[day.date.month - 1] }}{{ ' ' ~ day.date.year if day.date.year != page.today.year }}</a></h2>
+        {{ rows(day) }}
+      </section>
+      {% else %}<p class="cal-none">{{ 'לא נמצא אירוע כזה' if words else 'אין אירועים בימים האלה' }}</p>
+      {% endfor %}
+      {% if not words %}<a class="btn btn-quiet cal-later" href="{{ to('list', page.next) }}" data-later>הימים הבאים</a>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% include "timetable/_details.html" %}
+  {% include "timetable/_calendars.html" %}
+</div>

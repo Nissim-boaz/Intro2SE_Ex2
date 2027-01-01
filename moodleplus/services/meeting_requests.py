@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from ..errors import NotFound, ValidationError
 from ..models import User
 from .courses import EnrollmentService
-from .timetable import Meeting, Meetings, check_hours
+from .meetings import Meeting, Meetings, check_hours
 
 ACTIONS = {"add": "להוסיף", "change": "לשנות", "delete": "למחוק"}
 
@@ -50,7 +50,7 @@ class MeetingRequests:
         if action != "add":
             current = self.meetings.get(meeting_id)
             if current.course_id != course_id:
-                raise NotFound("השעה הזאת לא נמצאה")
+                raise NotFound("האירוע לא נמצא")
         values = check_hours(**fields) if action != "delete" else _values(current)
         if action == "change" and values == _values(current):
             raise ValidationError("לא שינית כלום בשעות")

@@ -1,24 +1,12 @@
-{# The day, the hours and the place of a meeting, for "new" and "edit". With `m` set they start from that meeting. #}
+{# The day, the hours and the place of hours of a course, for "new" and "edit". With `m` set they start from that meeting. #}
 {% set old = m if m is defined and m else none %}
-{% if own_dates is defined and own_dates %}
-<label>מתי?
-  <select name="repeat" class="tt-repeat">
-    <option value="weekly">כל שבוע</option>
-    <option value="once" {% if old and old.once %}selected{% endif %}>פעם אחת</option>
-    <option value="days" {% if old and old.all_day %}selected{% endif %}>יום שלם או כמה ימים</option>
-  </select>
-</label>
-{# timetable.js shows only the fields of what is chosen #}
-<label data-when="once days">תאריך<input type="date" name="on" required value="{{ old.first_on if old and (old.once or old.all_day) else '' }}"></label>
-<label data-when="days">עד תאריך, אם זה כמה ימים<input type="date" name="until" value="{{ old.last_on if old and old.all_day and old.last_on != old.first_on else '' }}"></label>
-{% endif %}
-<label data-when="weekly">יום
+<label>יום
   <select name="weekday">
     {% for name in days %}<option value="{{ loop.index0 }}" {% if old and old.weekday == loop.index0 %}selected{% endif %}>{{ name }}</option>{% endfor %}
   </select>
 </label>
-<div class="tt-from-to" data-when="weekly once">
-  <label>משעה<input type="time" name="starts" required value="{{ old.starts if old else '' }}"></label>
-  <label>עד שעה<input type="time" name="ends" required value="{{ old.ends if old else '' }}"></label>
+<div class="tt-from-to">
+  <label>משעה<input type="time" name="starts" required value="{{ old.starts if old else '10:00' }}"></label>
+  <label>עד שעה<input type="time" name="ends" required value="{{ old.ends if old else '12:00' }}"></label>
 </div>
 <label>מקום (לא חובה)<input type="text" name="place" maxlength="80" value="{{ old.place if old else '' }}" placeholder="{{ place_hint }}"></label>

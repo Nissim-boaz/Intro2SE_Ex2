@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS hidden_courses (
     PRIMARY KEY (user_id, course_id)
 );
 
--- שעות קבועות בשבוע: של קורס (course_id), או משהו שמשתמש הוסיף למערכת השעות שלו ורק הוא רואה (user_id)
+-- שעות קבועות של קורס, בכל שבוע (course_id), או אירוע שמשתמש הוסיף ליומן שלו ורק הוא רואה (user_id)
 CREATE TABLE IF NOT EXISTS meetings (
     id          INTEGER PRIMARY KEY,
     course_id   INTEGER REFERENCES courses(id) ON DELETE CASCADE,
@@ -40,11 +40,13 @@ CREATE TABLE IF NOT EXISTS meetings (
     title       TEXT NOT NULL DEFAULT '',  -- רק במה שמשתמש הוסיף. לקורס יש שם משלו
     kind        TEXT NOT NULL DEFAULT '',  -- רק בקורס: lecture | practice | lab | office
     weekday     INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),  -- 0 הוא יום ראשון
-    starts      TEXT NOT NULL,             -- '10:00'. ריק במה שלוקח ימים שלמים, מהיום הראשון עד האחרון
+    starts      TEXT NOT NULL,             -- '10:00'. ריק במה שלוקח ימים שלמים
     ends        TEXT NOT NULL,
     place       TEXT NOT NULL DEFAULT '',
-    first_on    TEXT NOT NULL DEFAULT '',  -- רק במה שמשתמש הוסיף: היום הראשון והאחרון. ריק הוא כל שבוע, ואותו יום בשניהם הוא פעם אחת
-    last_on     TEXT NOT NULL DEFAULT '',
+    first_on    TEXT NOT NULL DEFAULT '',  -- מכאן ועד notes, רק במה שמשתמש הוסיף. היום של האירוע, או הראשון שלו
+    last_on     TEXT NOT NULL DEFAULT '',  -- היום האחרון, של ימים שלמים או של החזרות. ריק הוא חזרות בלי סוף
+    repeat      TEXT NOT NULL DEFAULT 'week',  -- none | day | week | 2weeks | month | year
+    notes       TEXT NOT NULL DEFAULT '',
     uid         TEXT NOT NULL DEFAULT '',  -- המזהה ביומן שממנו האירוע יובא. ריק במה שנכתב באתר
     CHECK ((course_id IS NULL) != (user_id IS NULL))
 );
@@ -81,6 +83,15 @@ CREATE TABLE IF NOT EXISTS hidden_meetings (
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     meeting_id  INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
     PRIMARY KEY (user_id, meeting_id)
+);
+
+-- איך כל משתמש רואה את היומנים שלו: מה מוסתר ובאיזה צבע. היומנים הם course-12 (קורס), mine (מה שהוסיף) ו־imported (מה שיובא)
+CREATE TABLE IF NOT EXISTS calendar_settings (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    calendar    TEXT NOT NULL,
+    hidden      INTEGER NOT NULL DEFAULT 0,
+    color       TEXT NOT NULL DEFAULT '',  -- ריק הוא אפור
+    PRIMARY KEY (user_id, calendar)
 );
 
 CREATE TABLE IF NOT EXISTS content_blocks (

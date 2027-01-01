@@ -14,7 +14,7 @@ from ..services.gradebook import Gradebook
 from ..services.polls import PollService
 from ..services.recordings import RecordingService
 from ..services.meeting_requests import MeetingRequests
-from ..services.timetable import Meetings
+from ..services.meetings import Meetings
 
 bp = Blueprint("courses", __name__)
 

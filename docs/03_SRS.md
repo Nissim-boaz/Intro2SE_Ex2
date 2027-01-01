@@ -12,7 +12,7 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 |---|---|
 | Admin | Manage users, courses and enrollments; import students from CSV or XLSX; approve sign-up requests; write the fixed hours of courses and approve what lecturers ask to change in them; answer requests; see who sent an anonymous message; everything a lecturer can do |
 | Lecturer (in their courses) | Edit course content; ask for changes in the fixed hours of the course; open attendance samples and mark attendance; manage assignments, exams and grades; upload recordings; create polls; pin messages and lock the chat |
-| Student (in their courses) | View content; check in; submit assignments; appeal grades and attendance; chat and send files; vote; see a weekly timetable and a general average |
+| Student (in their courses) | View content; check in; submit assignments; appeal grades and attendance; chat and send files; vote; see their calendar and a general average |
 
 ### Assumptions and constraints
 - Every student has a smartphone with a working microphone and a modern browser, and a Google account.
@@ -69,9 +69,10 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 - FR-30 How a project was built: for code from GitHub the lecturer sees the commits (how many, on which days and by whom), how many lines each commit added and what part of them each account wrote, the issues and the pull requests, up to the submitted version, and a remark about what is special (everything or most of the code in one commit, all the work of a pair from one account, people who didn't submit). Lines are counted in code and written documents, without libraries, data files and notebooks. Students don't see it, and it isn't a grade. The AI uses it only if the assignment or the lecturer's notes talk about the way of working. If GitHub doesn't answer, the submission is still accepted and the lecturer can read it later.
 
 **Timetable**
-- FR-33 Only an admin writes, changes and deletes the fixed hours of a course (lectures, tutorials, labs and office hours). A lecturer of the course asks for a change, and an admin approves it, corrects it or refuses with an answer. The hours show on the course page and in the timetable of everyone in the course, by day, week (Sunday to Saturday) or month, together with the due dates and the exams. A student also sees there what was already submitted.
-- FR-34 Users can add things of their own to their timetable, every week, once or for whole days, like work, a holiday or a course that isn't on the site, and only they see them. They can also hide hours that aren't theirs, like those of another tutorial group, and bring them back later.
+- FR-33 Only an admin writes, changes and deletes the fixed hours of a course (lectures, tutorials, labs and office hours). A lecturer of the course asks for a change, and an admin approves it, corrects it or refuses with an answer. The hours show on the course page and in the calendar of everyone in the course, by day, week (Sunday to Saturday), month or year, together with the due dates and the exams. A student also sees there what was already submitted.
+- FR-34 Users can add events of their own to their calendar, like work, a holiday or a course that isn't on the site, and only they see them. An event has hours or takes whole days, can have a place and notes, and can repeat every day, week, two weeks, month or year, with a last day or without one. Users can also hide hours that aren't theirs, like those of another tutorial group, and bring them back later.
 - FR-36 Other calendars: users can make a personal link that Google Calendar or the iPhone's calendar reads again and again, download the timetable as a file, or add one event. The link works without signing in, has no grades and no submissions, and can be replaced or closed. In the other direction, users import events from a calendar file or from the link of a Google, iCloud or Outlook calendar. Only they see these events, importing again updates them, and all of them can be removed together.
+- FR-38 The calendar works like the one on an iPhone. On a phone, a finger sideways moves to the next day, week, month or year, holding an empty hour adds an event there, holding an event of the user's own lets them drag it to another time or make it longer, and two fingers make the hours taller. With a mouse the same is done by a click and by dragging. There is a list of the coming days and a search in names, places and notes. Every calendar (a course, the user's own, what was imported) can be hidden or get a colour, for this user only. It opens in the view that was used last.
 
 ## 4. Non-functional requirements
 - NFR-1 Usability: simple and phone first; checking in is one tap, and a student's name appears on the projected screen within about 10 seconds of the tap (up to 10 seconds of listening, then one request).
@@ -87,7 +88,7 @@ Moodle+ is a web app for teaching in class. It has three roles: admin, lecturer 
 All tables are in `moodleplus/schema.sql`:
 - Users and access: `users`, `signup_requests`, `app_settings`, `requests`, `request_messages`
 - Courses: `courses`, `enrollments`, `hidden_courses`, `content_blocks`
-- Timetable: `meetings`, `hidden_meetings`, `meeting_requests`, `calendar_links`
+- Timetable: `meetings`, `hidden_meetings`, `meeting_requests`, `calendar_settings`, `calendar_links`
 - Attendance: `lessons`, `attendance_samples`, `attendance_records`, `attendance_attempts`, `attendance_appeals`
 - Chat and polls: `messages`, `message_files`, `message_reactions`, `message_reads`, `message_stars`, `chat_themes`, `polls`, `poll_options`, `poll_votes`
 - Recordings: `recordings`
@@ -105,4 +106,4 @@ How each feature in the brief maps to the requirements, the use cases and the te
 | 5. AI review of homework with a class comparison | FR-20 to FR-23, FR-25 to FR-30 | UC-5, UC-11 | `test_ai_grading.py`, `test_ai_review.py`, `test_code_measures.py`, `test_projects.py`, `test_github.py`, `test_work_history.py`, `test_submitting.py`, `test_code_pages.py`, `test_assignments.py`, and a real submission through Gemini |
 | Sign-in and access (supporting) | FR-1, FR-2 | UC-12 | `test_google_signin.py`, `test_signups.py`, `test_permissions.py` |
 | Gradebook (beyond the brief) | FR-24, FR-32, FR-37 | UC-5 | `test_gradebook.py`, `test_average.py`, `test_home_page.py` |
-| Timetable (beyond the brief) | FR-33, FR-34, FR-36 | UC-13 | `test_timetable.py`, `test_calendars.py` |
+| Timetable (beyond the brief) | FR-33, FR-34, FR-36, FR-38 | UC-13 | `test_timetable.py`, `test_calendars.py` |

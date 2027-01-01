@@ -4,7 +4,7 @@ What we chose for each part of the system, why, and how we tried it.
 
 | Area | Tool | Why | Alternatives | How we tried it |
 |---|---|---|---|---|
-| Web framework | Flask 3.1, Python 3.12+ | Small and simple, one process, blueprints keep routes thin | Django, FastAPI | The whole app runs on it; 656 automated tests use the Flask test client |
+| Web framework | Flask 3.1, Python 3.12+ | Small and simple, one process, blueprints keep routes thin | Django, FastAPI | The whole app runs on it; 686 automated tests use the Flask test client |
 | Database | SQLite in WAL mode | No setup, one file, enough for a class of about 100 students | PostgreSQL | Used by the running app and by every test (a temporary database per test) |
 | Sign-in | Google ID token, checked with `google-auth` | Students already have Google accounts, and we store no passwords | Email and password | A real Google Cloud OAuth client, on `localhost` and on the Tailscale address. Tests cover the token checks with our own test keys |
 | HTTPS address | Tailscale Funnel | Phones allow the microphone only over HTTPS; Funnel gives a free, permanent address | ngrok, Cloudflare Tunnel | Running: the site opens from outside on its `ts.net` address, and the session cookie is marked `Secure` there |
@@ -19,9 +19,9 @@ What we chose for each part of the system, why, and how we tried it.
 | Videos in the chat | PyAV (FFmpeg as a Python library) | Copies the picture and the sound into a new file without the location that a phone writes, and makes a cover picture. It was already installed with faster-whisper | Converting every video (minutes of work for the server); keeping it as it is (with the location) | Tests build short videos like those of a phone: filmed upright, with a location, in both formats of an iPhone, and also files that aren't really videos |
 | Other calendars | icalendar | Reads and writes iCalendar, the format that Google Calendar, the iPhone and Outlook all know, including time zones and repetitions | The Google Calendar API (every user would have to give the site access to their calendar, and it doesn't help on an iPhone); writing the format ourselves (many special cases) | Tests write a calendar and read it back |
 | File reading | openpyxl (XLSX), pypdf (PDF) | Import student lists and grades; read submissions | pandas | A real Moodle participants export was imported; tests cover CSV, XLSX and PDF |
-| Testing | pytest | Simple, with fakes there is no network and no model | unittest | `pytest -q`: 656 tests in 33 files, all pass |
+| Testing | pytest | Simple, with fakes there is no network and no model | unittest | `pytest -q`: 686 tests in 33 files, all pass |
 | Front end | Jinja templates, plain JavaScript, CSS, and WebGL for the glass effect of the tab bar | No build step; Hebrew, right to left, phone first | React, Vue | Used on phones and on a computer |
-| Writing the code | Claude Code | We described each feature and reviewed what it wrote. For the hard parts we used existing libraries (faster-whisper, google-auth, openpyxl, pypdf) instead of writing our own | Writing everything by hand | The whole app was built this way, and the 656 tests in `tests/` check the code it wrote |
+| Writing the code | Claude Code | We described each feature and reviewed what it wrote. For the hard parts we used existing libraries (faster-whisper, google-auth, openpyxl, pypdf) instead of writing our own | Writing everything by hand | The whole app was built this way, and the 686 tests in `tests/` check the code it wrote |
 
 ## Notes
 - The phone ignores a tone that is less than 14 dB above the room noise. This is a setting in `audio_listener.js`. If a phone can't decode the signal, the lecturer marks the student by hand.

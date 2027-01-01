@@ -18,6 +18,7 @@ from dateutil.rrule import rrulestr
 from ..errors import ValidationError
 from ..models import User
 from .calendar_export import OUR_MARK, ZONE
+from .meetings import weekday_of
 
 MAX_BYTES = 3 * 1024 * 1024
 MOST_ITEMS = 1000              # from one file
@@ -41,6 +42,7 @@ class _Item:
     ends: str
     first_on: str
     last_on: str
+    repeat: str  # 'none', or 'week'
 
 
 class CalendarImport:
@@ -49,7 +51,8 @@ class CalendarImport:
         self.clock = clock
 
     def add(self, user: User, data: bytes) -> int:
-        """Add what is in the file from today on, and tell how many events came in. An event that already came in before is replaced and not doubled."""
+        """Add what is in the file from today on, and tell how many events came in. An event that came in before is replaced,
+        and not doubled."""
         if len(data) > MAX_BYTES:
             raise ValidationError("היומן הזה גדול מדי")
         events = _read(data)
@@ -70,8 +73,9 @@ class CalendarImport:
                 raise ValidationError("יש ביומן הזה יותר מדי אירועים. אפשר לייצא יומן קטן יותר, או אירוע אחד")
         self.db.executemany("DELETE FROM meetings WHERE user_id = ? AND uid = ?", [(user.id, uid) for uid in seen if uid])
         self.db.executemany(
-            "INSERT INTO meetings (user_id, uid, title, place, weekday, starts, ends, first_on, last_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(user.id, i.uid, i.title, i.place, i.weekday, i.starts, i.ends, i.first_on, i.last_on) for i in items])
+            "INSERT INTO meetings (user_id, uid, title, place, weekday, starts, ends, first_on, last_on, repeat) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [(user.id, i.uid, i.title, i.place, i.weekday, i.starts, i.ends, i.first_on, i.last_on, i.repeat) for i in items])
         self.db.commit()
         return len({i.uid for i in items})
 
@@ -125,20 +129,23 @@ def _items(event, uid: str, start: date, today: date, moved: set[datetime]) -> l
     title = str(event.get("summary", "")).strip()[:100] or "אירוע"
     place = str(event.get("location", "")).strip()[:80]
 
-    def item(on: date, first: date, last: date | None) -> _Item:
+    def once(on: date) -> _Item:
+        return item(on, on, on, "none")
+
+    def item(on: date, first: date, last: date | None, repeat: str) -> _Item:
         opens = datetime.combine(on, start.time())
         if whole:
             final = (opens + length - timedelta(seconds=1)).date()  # an end at midnight isn't on that day any more
-            return _Item(uid, title, place, (on.weekday() + 1) % 7, "", "", on.isoformat(), final.isoformat())
+            return _Item(uid, title, place, weekday_of(on), "", "", on.isoformat(), final.isoformat(), "none")
         closes = min(opens + length, datetime.combine(on, datetime.max.time()))  # one that goes on after midnight is cut there
         opens = min(opens, closes.replace(hour=23, minute=58))
-        return _Item(uid, title, place, (on.weekday() + 1) % 7, f"{opens:%H:%M}", f"{closes:%H:%M}",
-                     first.isoformat(), last.isoformat() if last else "")
+        return _Item(uid, title, place, weekday_of(on), f"{opens:%H:%M}", f"{closes:%H:%M}",
+                     first.isoformat(), last.isoformat() if last else "", repeat)
 
     rule = event.get("rrule")
     if not rule:
         on, latest = start.date(), (start + length - timedelta(seconds=1)).date()
-        return [item(on, on, on)] if (latest if whole else on) >= today and on <= today + AHEAD else []
+        return [once(on)] if (latest if whole else on) >= today and on <= today + AHEAD else []
     if isinstance(rule, list):
         rule = rule[0]
     until = rule["UNTIL"][0] if rule.get("UNTIL") else None
@@ -151,8 +158,8 @@ def _items(event, uid: str, start: date, today: date, moved: set[datetime]) -> l
         if last and last < today:
             return []
         first_week = [start.date() + timedelta(days=n) for n in range(7)]
-        return [item(on, start.date(), last) for on in first_week if (on.weekday() + 1) % 7 in weekdays]
-    return [item(d, d, d) for d in _dates(rule, start, until, left_out, today)]
+        return [item(on, start.date(), last, "week") for on in first_week if weekday_of(on) in weekdays]
+    return [once(d) for d in _dates(rule, start, until, left_out, today)]
 
 
 def _weekdays(rule, start: datetime) -> set[int] | None:
@@ -162,7 +169,7 @@ def _weekdays(rule, start: datetime) -> set[int] | None:
     if freq not in ("WEEKLY", "DAILY") or extra or int(rule.get("INTERVAL", [1])[0]) != 1:
         return None
     days = {CODES[str(d).upper()] for d in rule.get("BYDAY", [])}
-    return days or (set(range(7)) if freq == "DAILY" else {(start.weekday() + 1) % 7})
+    return days or (set(range(7)) if freq == "DAILY" else {weekday_of(start)})
 
 
 def _rule_dates(rule, start: datetime):

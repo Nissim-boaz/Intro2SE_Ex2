@@ -6,6 +6,7 @@ a past lesson with attendance, assignments with submissions, chat messages and a
 import argparse
 import random
 import time
+from datetime import date, timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -21,7 +22,7 @@ from moodleplus.services.courses import CourseService, EnrollmentService
 from moodleplus.services.gradebook import ExamService, Gradebook
 from moodleplus.services.polls import PollService
 from moodleplus.services.meeting_requests import MeetingRequests
-from moodleplus.services.timetable import Meetings
+from moodleplus.services.meetings import Meetings, weekday_of
 from moodleplus.services.users import StudentImporter, UserService
 
 ROOT = Path(__file__).resolve().parent
@@ -230,7 +231,8 @@ def _seed_timetable(db, course_id, other_id, student, lecturer) -> None:
         (other_id, "practice", "4", "10:00", "11:30", "בניין 8, מעבדה 2"),
     ):
         meetings.add_to_course(course, kind, day, starts, ends, place)
-    meetings.add_own(student, "אימון", "3", "18:00", "19:30", "מרכז הספורט")
+    wednesday = date.today() - timedelta(days=(weekday_of(date.today()) - 3) % 7)
+    meetings.add_own(student, title="אימון", on=wednesday.isoformat(), starts="18:00", ends="19:30", place="מרכז הספורט", repeat="week")
     office = next(m for m in meetings.of_course(course_id) if m.kind == "office")
     MeetingRequests(db).ask(course_id, lecturer, "change", office.id, kind="office", weekday="1", starts="13:00", ends="14:00",
                             place="חדר 205")

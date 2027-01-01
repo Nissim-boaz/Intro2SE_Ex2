@@ -1,0 +1,26 @@
+{# The window "יומנים": which calendars show, and in what colour. It comes with every page, so it is always up to date #}
+<template id="calendars-body">
+  <div class="sheet-group">
+    {% for c in calendars %}
+    <div class="cal-choice{{ ' is-' ~ c.color if c.color }}">
+      <button type="button" class="cal-choice-name" role="switch" data-calendar="{{ c.key }}" aria-checked="{{ 'true' if c.shown else 'false' }}"><i class="cal-check"></i><span>{{ c.name }}</span></button>
+      <button type="button" class="cal-choice-tone" data-tones aria-expanded="false" aria-label="הצבע של {{ c.name }}" title="צבע"><i class="cal-dot"></i></button>
+      <div class="cal-tones" role="radiogroup" aria-label="הצבע של {{ c.name }}" hidden>
+        {% for key, name in colors.items() %}<button type="button" role="radio"{% if key %} class="is-{{ key }}"{% endif %} data-tone="{{ key }}" aria-checked="{{ 'true' if key == c.color else 'false' }}" aria-label="{{ name }}" title="{{ name }}"></button>{% endfor %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+  {% if page.hidden %}
+  <h3>קבוצות שהסתרת</h3>
+  <div class="sheet-group">
+    {% for m in page.hidden %}
+    <form method="post" action="{{ url_for('timetable.hide', meeting_id=m.id) }}" class="sheet-row" data-quiet>
+      <span><strong>{{ m.title }}</strong><small>{{ m.kind_label }}, יום {{ m.day_name }} {{ m.hours }}</small></span>
+      <input type="hidden" name="hidden" value="0"><button class="btn btn-quiet btn-sm">החזר</button>
+    </form>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="sheet-group"><a class="sheet-row" href="{{ url_for('timetable.calendars') }}">חיבור ליומן של גוגל או של האייפון</a></div>
+</template>

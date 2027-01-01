@@ -1,242 +1,31 @@
-"""The timetable. A course has fixed hours, and every user gets a day, a week and a month of their own. They are built
-each time from the courses the user takes part in (hours, due dates and exams), so a change in a course shows at once.
-
-A user can also add things of their own, which nobody else sees, and hide hours that aren't theirs: a course often has
-several practice groups, and a student goes to one of them.
-"""
+"""The calendar of one user: a day, a week, a month, a year, a list of what comes next, and a search. It is built each time
+from the courses the user takes part in (hours, due dates and exams) and from the user's own events, so a change in a course
+shows at once."""
 from __future__ import annotations
 
-import re
+import itertools
 import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from ..errors import Forbidden, NotFound, ValidationError
 from ..models import Course, User
 from .assignments import HEBREW_MONTHS, Assignment, AssignmentService, Submission
+from .calendar_settings import CalendarSettings
 from .courses import EnrollmentService
 from .gradebook import Exam, ExamService
+from .meetings import DAYS, ONE_DAY, Meeting, Meetings, date_label, parse_day, span_label, weekday_of
 
-DAYS = ("ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת")  # a week starts on Sunday
-KINDS = {"lecture": "הרצאה", "practice": "תרגול", "lab": "מעבדה", "office": "שעת קבלה"}
-ORDINARY_DAY = (8, 16)  # the hours on the side, when nothing starts earlier or ends later
-
-
-@dataclass(frozen=True)
-class Meeting:
-    """Hours in the timetable, usually every week: of a course, or that one user added to their own timetable."""
-
-    id: int
-    course_id: int | None  # None: a user added it
-    user_id: int | None    # None: it belongs to a course
-    title: str             # the course's name, or what the user wrote
-    kind: str              # a key of KINDS. Empty in what a user added
-    weekday: int           # 0 is Sunday
-    starts: str            # '10:00'. Empty, like `ends`, in something of whole days, from first_on to last_on
-    ends: str
-    place: str
-    first_on: str = ""     # '2026-11-30'. Only in what a user added: the first and the last day it can be on.
-    last_on: str = ""      # Empty is every week without an end, and the same day in both is something that happens once
-    uid: str = ""          # the event's id in the calendar that it came from
-
-    @property
-    def is_own(self) -> bool:
-        return self.course_id is None
-
-    @property
-    def once(self) -> bool:
-        return not self.all_day and bool(self.first_on) and self.first_on == self.last_on
-
-    @property
-    def all_day(self) -> bool:
-        return not self.starts
-
-    def is_on(self, day: date) -> bool:
-        return ((self.all_day or self.weekday == (day.weekday() + 1) % 7) and (not self.first_on or self.first_on <= day.isoformat())
-                and (not self.last_on or day.isoformat() <= self.last_on))
-
-    @property
-    def kind_label(self) -> str:
-        return KINDS.get(self.kind, "")
-
-    @property
-    def day_name(self) -> str:
-        return DAYS[self.weekday]
-
-    @property
-    def hours(self) -> str:
-        """'10:00–13:00', and for whole days 'יום שלם' or '27–30 בנובמבר'."""
-        if not self.all_day:
-            return f"{self.starts}–{self.ends}"
-        first, last = date.fromisoformat(self.first_on), date.fromisoformat(self.last_on)
-        return "יום שלם" if first == last else _span(first, last)
-
-    @classmethod
-    def from_row(cls, r) -> "Meeting":
-        return cls(r["id"], r["course_id"], r["user_id"], r["course_name"] or r["title"], r["kind"], r["weekday"],
-                   r["starts"], r["ends"], r["place"], r["first_on"], r["last_on"], r["uid"])
+MORNING = 8        # the hour that a page opens on, when nothing in it starts earlier
+LANES = 3          # how many things a day of the month has room for
+LIST_DAYS = 30     # how far one page of the list goes
 
 
-_SQL = "SELECT m.*, c.name AS course_name FROM meetings m LEFT JOIN courses c ON c.id = m.course_id "
-_ORDER = " ORDER BY m.weekday, m.starts, m.ends, m.id"
-
-
-class Meetings:
-    """The fixed hours themselves: of courses, and what users added for themselves."""
-
-    def __init__(self, db: sqlite3.Connection):
-        self.db = db
-
-    def get(self, meeting_id: int) -> Meeting:
-        """The meeting, or NotFound."""
-        row = self.db.execute(_SQL + "WHERE m.id = ?", (meeting_id,)).fetchone()
-        if row is None:
-            raise NotFound("השעה הזאת לא נמצאה")
-        return Meeting.from_row(row)
-
-    def editable(self, meeting_id: int, user: User) -> Meeting:
-        """The meeting, if this user may change it: an admin for the hours of a course, or the user who added it.
-        A lecturer asks for a change through MeetingRequests."""
-        meeting = self.get(meeting_id)
-        if not meeting.is_own:
-            if not user.is_admin:
-                raise Forbidden("רק מנהל המערכת יכול לשנות את שעות הקורס")
-        elif meeting.user_id != user.id:
-            raise NotFound("השעה הזאת לא נמצאה")  # private, so nobody else is told that it exists
-        return meeting
-
-    def of_course(self, course_id: int) -> list[Meeting]:
-        """All the hours of a course, in the order of the week."""
-        return [Meeting.from_row(r) for r in self.db.execute(_SQL + "WHERE m.course_id = ?" + _ORDER, (course_id,))]
-
-    def of_user(self, user: User) -> tuple[list[Meeting], list[Meeting]]:
-        """What the user's week is built from: the hours of their courses and what they added, and apart from them
-        the hours that they chose to hide."""
-        rows = self.db.execute(
-            _SQL + "WHERE m.user_id = :user OR m.course_id IN (SELECT course_id FROM enrollments WHERE user_id = :user) "
-            "OR (:admin AND m.course_id IS NOT NULL)" + _ORDER, {"user": user.id, "admin": user.is_admin})
-        hidden = {r[0] for r in self.db.execute("SELECT meeting_id FROM hidden_meetings WHERE user_id = ?", (user.id,))}
-        meetings = [Meeting.from_row(r) for r in rows]
-        return [m for m in meetings if m.id not in hidden], [m for m in meetings if m.id in hidden]
-
-    def add_to_course(self, course_id: int, kind: str, weekday: str, starts: str, ends: str, place: str = "") -> Meeting:
-        """Fixed hours of a course. They show to everyone in it."""
-        return self._add((course_id, None, "", *check_hours(kind, weekday, starts, ends, place)))
-
-    def add_own(self, user: User, title: str, weekday: str, starts: str, ends: str, place: str = "",
-                repeat: str = "weekly", on: str = "", until: str = "") -> Meeting:
-        """Something that the user adds to their own timetable: every week, once (repeat="once", on a date), or for
-        whole days (repeat="days", from `on` to `until`). Nobody else sees it."""
-        when, dates = _own_time(repeat, weekday, starts, ends, on, until)
-        return self._add((None, user.id, _title(title), "", *when, _place(place)), dates)
-
-    def _add(self, values: tuple, dates: tuple[str, str] = ("", "")) -> Meeting:
-        cur = self.db.execute("INSERT INTO meetings (course_id, user_id, title, kind, weekday, starts, ends, place, first_on, last_on) "
-                              "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*values, *dates))
-        self.db.commit()
-        return self.get(cur.lastrowid)
-
-    def update(self, meeting_id: int, weekday: str, starts: str, ends: str, place: str = "", kind: str = "",
-               title: str = "", repeat: str = "weekly", on: str = "", until: str = "") -> Meeting:
-        """Change the hours and the place, and the kind (of a course) or the title (of something the user added)."""
-        old = self.get(meeting_id)
-        own = old.is_own
-        when, dates = _own_time(repeat if own else "weekly", weekday, starts, ends, on, until)
-        if not dates[0] and not old.once and not old.all_day:
-            dates = old.first_on, old.last_on  # a weekly event keeps its beginning and end
-        self.db.execute("UPDATE meetings SET title = ?, kind = ?, weekday = ?, starts = ?, ends = ?, place = ?, first_on = ?, "
-                        "last_on = ? WHERE id = ?",
-                        (_title(title) if own else "", "" if own else _kind(kind), *when,
-                         _place(place), *dates, meeting_id))
-        self.db.commit()
-        return self.get(meeting_id)
-
-    def delete(self, meeting_id: int) -> None:
-        self.get(meeting_id)
-        self.db.execute("DELETE FROM meetings WHERE id = ?", (meeting_id,))
-        self.db.commit()
-
-    def set_hidden(self, user: User, meeting_id: int, hidden: bool) -> Meeting:
-        """Hide hours of a course from this user's timetable only, or show them again."""
-        meeting = self.get(meeting_id)
-        if meeting.is_own:
-            raise NotFound("השעה הזאת לא נמצאה")
-        EnrollmentService(self.db).require_member(meeting.course_id, user)
-        if hidden:
-            self.db.execute("INSERT OR IGNORE INTO hidden_meetings (user_id, meeting_id) VALUES (?, ?)", (user.id, meeting_id))
-        else:
-            self.db.execute("DELETE FROM hidden_meetings WHERE user_id = ? AND meeting_id = ?", (user.id, meeting_id))
-        self.db.commit()
-        return meeting
-
-
-# ---------- checking what was typed ----------
-def check_hours(kind: str = "", weekday: str = "", starts: str = "", ends: str = "", place: str = "") -> tuple:
-    """The fields of a course's hours as they are saved, or ValidationError."""
-    return _kind(kind), *_when(weekday, starts, ends), _place(place)
-
-
-def _title(value: str) -> str:
-    title = (value or "").strip()[:100]
-    if not title:
-        raise ValidationError("צריך לכתוב מה להוסיף למערכת")
-    return title
-
-
-def _kind(value: str) -> str:
-    if value not in KINDS:
-        raise ValidationError("צריך לבחור סוג: הרצאה, תרגול, מעבדה או שעת קבלה")
-    return value
-
-
-def _place(value: str) -> str:
-    return (value or "").strip()[:80]
-
-
-def _own_time(repeat: str, weekday: str, starts: str, ends: str, on: str, until: str) -> tuple[tuple, tuple[str, str]]:
-    """When something of a user happens: (the weekday and the hours), (the first and the last day)."""
-    if repeat not in ("once", "days"):
-        return _when(weekday, starts, ends), ("", "")
-    first = _parse_day(on)
-    if first is None:
-        raise ValidationError("צריך לבחור תאריך")
-    weekday = (first.weekday() + 1) % 7
-    if repeat == "once":
-        return _when(weekday, starts, ends), (first.isoformat(), first.isoformat())
-    last = _parse_day(until) if (until or "").strip() else first
-    if last is None or last < first:
-        raise ValidationError("היום האחרון צריך להיות אחרי היום הראשון")
-    return (weekday, "", ""), (first.isoformat(), last.isoformat())
-
-
-def _when(weekday, starts: str, ends: str) -> tuple[int, str, str]:
-    """The day as a number and the two hours as '09:30'. The end has to come after the start."""
-    if str(weekday) not in ("0", "1", "2", "3", "4", "5", "6"):
-        raise ValidationError("צריך לבחור יום")
-    starts, ends = _hour(starts), _hour(ends)
-    if ends <= starts:
-        raise ValidationError("שעת הסיום צריכה להיות אחרי שעת ההתחלה")
-    return int(weekday), starts, ends
-
-
-def _hour(value: str) -> str:
-    """'9:30' or '09:30' -> '09:30'."""
-    match = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{2})?", (value or "").strip())
-    if not match or int(match[1]) > 23 or int(match[2]) > 59:
-        raise ValidationError("צריך לכתוב שעת התחלה ושעת סיום")
-    return f"{int(match[1]):02d}:{match[2]}"
-
-
-def _minutes(hour: str) -> int:
-    return int(hour[:2]) * 60 + int(hour[3:])
-
-
-# ---------- one user's day, week and month ----------
+# ---------- what is on a day ----------
 @dataclass(frozen=True)
 class Slot:
-    """Where a meeting stands in its day. `top` and `length` are in minutes, from the first hour on the side.
+    """Where a meeting stands in its day. `top` and `length` are in minutes, from midnight.
     Things at the same time stand side by side, each in a lane of its own."""
 
     meeting: Meeting
@@ -257,6 +46,18 @@ class Due:
     exam: Exam | None = None
 
     @property
+    def title(self) -> str:
+        return (self.assignment or self.exam).title
+
+    @property
+    def key(self) -> str:
+        return f"assignment-{self.assignment.id}" if self.assignment else f"exam-{self.exam.id}"
+
+    @property
+    def calendar(self) -> str:
+        return f"course-{self.course.id}"
+
+    @property
     def hour(self) -> str:
         """Until when an assignment can be handed in, '23:59'. An exam has only a date."""
         return f"{datetime.fromtimestamp(self.assignment.due_at):%H:%M}" if self.assignment else ""
@@ -272,200 +73,338 @@ class Day:
 
     @property
     def name(self) -> str:
-        return DAYS[(self.date.weekday() + 1) % 7]
+        return DAYS[weekday_of(self.date)]
+
+    @property
+    def label(self) -> str:
+        """'יום רביעי, 25 בנובמבר 2026'."""
+        return f"יום {self.name}, {date_label(self.date)} {self.date.year}"
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.slots or self.dues or self.all_day)
 
 
 @dataclass(frozen=True)
-class Week:
-    """What is on the screen: seven days, from Sunday."""
+class Bar:
+    """Something in a row of days: from which column (1 is the first), over how many, and in which lane. Something of a few
+    days is one bar over all of them. `begins` and `ends` are False when the rest of it is outside of the row."""
+
+    item: Meeting | Due
+    column: int
+    span: int
+    lane: int
+    begins: bool = True
+    ends: bool = True
+
+
+@dataclass(frozen=True)
+class Row:
+    """A week of the month."""
 
     days: list[Day]
-    hours: list[int]       # on the side: 8, 9, 10...
-    hidden: list[Meeting]  # what the user chose not to see
+    bars: list[Bar]
+    more: list[int]  # how many things had no room, in each of the seven days
+
+
+# ---------- pages ----------
+@dataclass(frozen=True)
+class Page:
+    """What is on the screen: some days, and the one that was chosen in them."""
+
+    days: list[Day]
+    hidden: list[Meeting]  # the groups that the user chose not to see
     today: date
+    focus: date            # the day that was asked for, or today
+
+    view = ""
+
+    @property
+    def is_current(self) -> bool:
+        return any(d.is_today for d in self.days)
+
+    @property
+    def is_empty(self) -> bool:
+        return all(d.is_empty for d in self.days)
+
+    @property
+    def items(self) -> list[Meeting | Due]:
+        """Everything on the page, each thing once: a lecture of every week is on many days of a month."""
+        everything = (item for d in self.days for item in [*d.all_day, *d.dues, *(s.meeting for s in d.slots)])
+        return list({item.key: item for item in everything}.values())
+
+    @property
+    def strip(self) -> list[date]:
+        """The seven days of the week of the chosen day."""
+        sunday = _sunday(self.focus)
+        return [sunday + timedelta(days=i) for i in range(7)]
+
+    @property
+    def opens_at(self) -> int:
+        """The hour to begin from, so nothing of the page is left above the screen."""
+        return min([MORNING] + [s.top // 60 for d in self.days for s in d.slots])
+
+    @property
+    def bars(self) -> list[Bar]:
+        """What stands above the hours: whole days, due dates and exams."""
+        return _arrange(self.days)
+
+
+class OneDay(Page):
+    view = "day"
+
+    @property
+    def previous(self) -> str:
+        return (self.focus - ONE_DAY).isoformat()
+
+    @property
+    def next(self) -> str:
+        return (self.focus + ONE_DAY).isoformat()
+
+    @property
+    def label(self) -> str:
+        return f"יום {self.days[0].name}, {date_label(self.focus)}{self._year(self.focus)}"
+
+    def _year(self, day: date) -> str:
+        return f" {day.year}" if day.year != self.today.year else ""
+
+
+class Week(OneDay):
+    """Seven days, from Sunday."""
 
     view = "week"
 
     @property
-    def first(self) -> date:
-        return self.days[0].date
-
-    @property
-    def is_current(self) -> bool:
-        return self.first <= self.today < self.first + timedelta(days=7)
-
-    @property
-    def anchor(self) -> str:
-        """The day that brings this page back, also in another view. Empty when today is on it."""
-        return "" if self.is_current else self.first.isoformat()
-
-    @property
     def previous(self) -> str:
-        return (self.first - timedelta(days=7)).isoformat()
+        return (self.focus - timedelta(days=7)).isoformat()
 
     @property
     def next(self) -> str:
-        return (self.first + timedelta(days=7)).isoformat()
-
-    @property
-    def is_empty(self) -> bool:
-        return not any(d.slots or d.dues or d.all_day for d in self.days)
-
-    @property
-    def own(self) -> list[Meeting]:
-        """What the user added and is on the page, each once: something of a few days is on all of them."""
-        found = {m.id: m for d in self.days for m in [*d.all_day, *(s.meeting for s in d.slots)] if m.is_own}
-        return list(found.values())
+        return (self.focus + timedelta(days=7)).isoformat()
 
     @property
     def label(self) -> str:
         """'22–28 בנובמבר', or '27 בדצמבר עד 2 בינואר 2027'. A year shows only when it isn't this year."""
-        first, last = self.first, self.first + timedelta(days=6)
-        return _span(first, last, f" {first.year}" if first.year not in (last.year, self.today.year) else "",
-                     f" {last.year}" if last.year != self.today.year else "")
+        first, last = self.days[0].date, self.days[-1].date
+        return span_label(first, last, self._year(first) if first.year != last.year else "", self._year(last))
 
 
-class OneDay(Week):
-    """The same page with a single day on it."""
-
-    view = "day"
-
-    @property
-    def is_current(self) -> bool:
-        return self.first == self.today
-
-    @property
-    def previous(self) -> str:
-        return (self.first - timedelta(days=1)).isoformat()
-
-    @property
-    def next(self) -> str:
-        return (self.first + timedelta(days=1)).isoformat()
-
-    @property
-    def label(self) -> str:
-        year = f" {self.first.year}" if self.first.year != self.today.year else ""
-        return f"יום {self.days[0].name}, {self.first.day} ב{HEBREW_MONTHS[self.first.month - 1]}{year}"
-
-
-class Month(Week):
+class Month(Page):
     """Whole weeks that have all of a month in them, so a few days of the months around it are there too."""
 
     view = "month"
 
     @property
-    def weeks(self) -> list[list[Day]]:
-        return [self.days[i:i + 7] for i in range(0, len(self.days), 7)]
+    def first(self) -> date:
+        return self.focus.replace(day=1)
 
     @property
-    def first(self) -> date:
-        """The first of the month. The first week always has it."""
-        return next(d.date for d in self.days if d.date.day == 1)
+    def rows(self) -> list[Row]:
+        weeks = [self.days[i:i + 7] for i in range(0, len(self.days), 7)]
+        result = []
+        for days in weeks:
+            bars, more = _arrange(days, with_hours=True), [0] * 7
+            for bar in bars:
+                for column in range(bar.column, bar.column + bar.span) if bar.lane >= LANES else ():
+                    more[column - 1] += 1
+            result.append(Row(days, [b for b in bars if b.lane < LANES], more))
+        return result
 
     @property
     def is_current(self) -> bool:
-        return (self.first.year, self.first.month) == (self.today.year, self.today.month)
+        return self.first == self.today.replace(day=1)
 
     @property
     def previous(self) -> str:
-        return (self.first - timedelta(days=1)).replace(day=1).isoformat()
+        return self._day_in((self.first - ONE_DAY).replace(day=1))
 
     @property
     def next(self) -> str:
-        return _next_month(self.first).isoformat()
+        return self._day_in(_next_month(self.first))
+
+    def _day_in(self, first: date) -> str:
+        """Which day is chosen after moving to another month: today if it is there, or else the 1st."""
+        return (self.today if first == self.today.replace(day=1) else first).isoformat()
 
     @property
     def label(self) -> str:
         return f"{HEBREW_MONTHS[self.first.month - 1]} {self.first.year}"
 
 
+@dataclass(frozen=True)
+class SmallMonth:
+    """A month on the page of a year: only its numbers."""
+
+    first: date
+    today: date
+
+    @property
+    def name(self) -> str:
+        return HEBREW_MONTHS[self.first.month - 1]
+
+    @property
+    def blanks(self) -> int:
+        """How many places are empty before the 1st."""
+        return weekday_of(self.first)
+
+    @property
+    def length(self) -> int:
+        return (_next_month(self.first) - self.first).days
+
+    @property
+    def is_current(self) -> bool:
+        return self.first == self.today.replace(day=1)
+
+
+class Year(Page):
+    view = "year"
+
+    @property
+    def months(self) -> list[SmallMonth]:
+        return [SmallMonth(date(self.focus.year, n, 1), self.today) for n in range(1, 13)]
+
+    @property
+    def is_current(self) -> bool:
+        return self.focus.year == self.today.year
+
+    @property
+    def previous(self) -> str:
+        return self._in(self.focus.year - 1)
+
+    @property
+    def next(self) -> str:
+        return self._in(self.focus.year + 1)
+
+    def _in(self, year: int) -> str:
+        return self.focus.replace(year=year, day=min(self.focus.day, 28)).isoformat()
+
+    @property
+    def label(self) -> str:
+        return str(self.focus.year)
+
+
+class Listing(Page):
+    """A list of days, and only of those that have something in them."""
+
+    view = "list"
+    label = "רשימה"
+
+    @property
+    def next(self) -> str:
+        return (self.focus + timedelta(days=LIST_DAYS)).isoformat()
+
+
+# ---------- building them ----------
 class Timetable:
-    """Builds what a user sees in their timetable."""
+    """Builds what a user sees in their calendar."""
 
     def __init__(self, db: sqlite3.Connection, assignments: AssignmentService, clock: Callable[[], float] = time.time):
         self.db = db
         self.assignments = assignments
         self.clock = clock
 
-    # In all three: the one that has this day in it ('2026-11-25'). With no day, or a strange one, it is today.
-    def week(self, user: User, day: str | None = "") -> Week:
-        return self._build(Week, user, _sunday(self._date(day)), 7)
-
+    # In all of them: the page that has this day in it ('2026-11-25'). With no day, or a strange one, it is today.
     def day(self, user: User, day: str | None = "") -> OneDay:
-        return self._build(OneDay, user, self._date(day), 1)
+        focus = self._date(day)
+        return self._build(OneDay, user, focus, focus, 1)
+
+    def week(self, user: User, day: str | None = "") -> Week:
+        focus = self._date(day)
+        return self._build(Week, user, focus, _sunday(focus), 7)
 
     def month(self, user: User, day: str | None = "") -> Month:
-        first = self._date(day).replace(day=1)
-        start = _sunday(first)
-        weeks = -(-(_next_month(first) - start).days // 7)
-        return self._build(Month, user, start, weeks * 7)
+        focus = self._date(day)
+        first = focus.replace(day=1)
+        weeks = -(-(_next_month(first) - _sunday(first)).days // 7)
+        return self._build(Month, user, focus, _sunday(first), weeks * 7)
 
+    def year(self, user: User, day: str | None = "") -> Year:
+        return Year([], self._shown(user)[1], self._today(), self._date(day))
+
+    def upcoming(self, user: User, day: str | None = "") -> Listing:
+        """The days from this one on that have something in them."""
+        focus = self._date(day)
+        page = self._build(Listing, user, focus, focus, LIST_DAYS)
+        return Listing([d for d in page.days if not d.is_empty], page.hidden, page.today, focus)
+
+    def search(self, user: User, text: str) -> Listing:
+        """Everything that has all of these words in its name, its course, its place or its notes. Each thing is there once:
+        the next time that it is on, and after all of those, what is already over."""
+        words, today = (text or "").casefold().split(), self._today()
+        meetings, hidden = self._shown(user)
+        found: dict[date, tuple[list[Meeting], list[Due]]] = {}
+
+        def has(*texts: str) -> bool:
+            return bool(words) and all(w in " ".join(texts).casefold() for w in words)
+
+        for m in meetings:
+            if has(m.title, m.kind_label, m.place, m.notes):
+                found.setdefault(m.next_on(today) or m.last_before(today) or today, ([], []))[0].append(m)
+        for on, due in self._dues(user) if words else ():
+            if has(due.title, due.course.name):
+                found.setdefault(on, ([], []))[1].append(due)
+        coming = sorted(on for on in found if on >= today)
+        days = [self._day(on, *found[on]) for on in coming + sorted((on for on in found if on < today), reverse=True)]
+        return Listing(days, hidden, today, today)
+
+    # ---------- the parts ----------
     def _today(self) -> date:
         return datetime.fromtimestamp(self.clock()).date()
 
     def _date(self, day: str | None) -> date:
-        return _parse_day(day) or self._today()
+        return parse_day(day) or self._today()
 
-    def _build(self, page: type[Week], user: User, start: date, count: int) -> Week:
-        today = self._today()
+    def _shown(self, user: User) -> tuple[list[Meeting], list[Meeting]]:
+        """The meetings in the calendars that the user sees, and the groups that they hid."""
         shown, hidden = Meetings(self.db).of_user(user)
-        dates = [start + timedelta(days=i) for i in range(count)]
-        dues = self._dues(user, set(dates))
-        by_day = {d: [m for m in shown if not m.all_day and m.is_on(d)] for d in dates}
-        whole = [m for m in shown if m.all_day]
-        on_page = [m for meetings in by_day.values() for m in meetings]
-        opens = min([ORDINARY_DAY[0]] + [_minutes(m.starts) // 60 for m in on_page])
-        closes = max([ORDINARY_DAY[1]] + [-(-_minutes(m.ends) // 60) for m in on_page])
-        days = [Day(d, d == today, _side_by_side(by_day[d], opens * 60), dues.get(d, []),
-                    [m for m in whole if m.is_on(d)]) for d in dates]
-        return page(days, list(range(opens, closes)), hidden, today)
+        off = CalendarSettings(self.db).hidden(user)
+        return [m for m in shown if m.calendar not in off], hidden
 
-    def _dues(self, user: User, dates: set[date]) -> dict[date, list[Due]]:
-        """The exams and the due dates of these days in all the user's courses, by date."""
-        result: dict[date, list[Due]] = {}
+    def _build(self, page: type[Page], user: User, focus: date, start: date, count: int) -> Page:
+        end = start + timedelta(days=count - 1)
+        shown, hidden = self._shown(user)
+        near = [m for m in shown if (not m.first_on or m.first_on <= end.isoformat()) and (not m.last_on or m.last_on >= start.isoformat())]
+        dues: dict[date, list[Due]] = {}
+        for on, due in self._dues(user, start, end):
+            dues.setdefault(on, []).append(due)
+        dates = [start + timedelta(days=i) for i in range(count)]
+        return page([self._day(d, [m for m in near if m.is_on(d)], dues.get(d, [])) for d in dates], hidden, self._today(), focus)
+
+    def _day(self, on: date, meetings: list[Meeting], dues: list[Due]) -> Day:
+        dues = sorted(dues, key=lambda d: d.assignment.due_at if d.assignment else 0)  # exams first, and then by the hour
+        return Day(on, on == self._today(), _side_by_side([m for m in meetings if not m.all_day]), dues, [m for m in meetings if m.all_day])
+
+    def _dues(self, user: User, start: date = date.min, end: date = date.max) -> list[tuple[date, Due]]:
+        """The exams and the due dates of these days, in the courses that the user sees."""
+        result, off = [], CalendarSettings(self.db).hidden(user)
         for course in EnrollmentService(self.db).courses_for(user):
-            for exam in ExamService(self.db).list(course.id):
-                if exam.held_on and (on := date.fromisoformat(exam.held_on)) in dates:
-                    result.setdefault(on, []).append(Due(course, exam=exam))
+            if f"course-{course.id}" in off:
+                continue
+            exams = [(date.fromisoformat(x.held_on), Due(course, exam=x)) for x in ExamService(self.db).list(course.id) if x.held_on]
+            result += [(on, x) for on, x in exams if start <= on <= end]
             due = [(datetime.fromtimestamp(a.due_at).date(), a) for a in self.assignments.list(course.id)]
-            due = [(on, a) for on, a in due if on in dates]
+            due = [(on, a) for on, a in due if start <= on <= end]
+            submitted, zeros = {}, set()
             if due and user.role == "student":
                 submitted = self.assignments.my_submissions(course.id, user.id)
                 zeros = self.assignments.my_zeros(course.id, user.id)
-            else:
-                submitted, zeros = {}, set()
-            for on, a in due:
-                result.setdefault(on, []).append(Due(course, a, submitted.get(a.id), a.id in zeros))
-        for items in result.values():  # exams first, and then by the hour
-            items.sort(key=lambda d: d.assignment.due_at if d.assignment else 0)
+            result += [(on, Due(course, a, submitted.get(a.id), a.id in zeros)) for on, a in due]
         return result
 
 
-def _parse_day(value: str | None) -> date | None:
-    try:
-        day = date.fromisoformat((value or "").strip())
-    except ValueError:
-        return None
-    return day if 2000 <= day.year <= 2100 else None
-
-
-def _span(first: date, last: date, first_year: str = "", last_year: str = "") -> str:
-    """'22–28 בנובמבר', or '27 בדצמבר עד 2 בינואר'."""
-    end = f"{last.day} ב{HEBREW_MONTHS[last.month - 1]}{last_year}"
-    if (first.year, first.month) == (last.year, last.month):
-        return f"{first.day}–{end}"
-    return f"{first.day} ב{HEBREW_MONTHS[first.month - 1]}{first_year} עד {end}"
-
-
 def _sunday(day: date) -> date:
-    return day - timedelta(days=(day.weekday() + 1) % 7)
+    return day - timedelta(days=weekday_of(day))
 
 
 def _next_month(first: date) -> date:
     return (first + timedelta(days=31)).replace(day=1)
 
 
-def _side_by_side(meetings: list[Meeting], opens: int) -> list[Slot]:
+def _minutes(hour: str) -> int:
+    return int(hour[:2]) * 60 + int(hour[3:])
+
+
+def _side_by_side(meetings: list[Meeting]) -> list[Slot]:
     """Give each meeting of a day a lane. Meetings that overlap share the width of the day. One that starts after all
     the earlier ones have ended gets the whole width."""
     slots: list[Slot] = []
@@ -473,8 +412,7 @@ def _side_by_side(meetings: list[Meeting], opens: int) -> list[Slot]:
     lane_ends: list[str] = []
 
     def close_group() -> None:
-        slots.extend(Slot(m, _minutes(m.starts) - opens, _minutes(m.ends) - _minutes(m.starts), lane, len(lane_ends))
-                     for m, lane in group)
+        slots.extend(Slot(m, _minutes(m.starts), _minutes(m.ends) - _minutes(m.starts), lane, len(lane_ends)) for m, lane in group)
         group.clear()
         lane_ends.clear()
 
@@ -486,3 +424,24 @@ def _side_by_side(meetings: list[Meeting], opens: int) -> list[Slot]:
         group.append((m, lane))
     close_group()
     return slots
+
+
+def _arrange(days: list[Day], with_hours: bool = False) -> list[Bar]:
+    """The bars of a row of days. Each one takes the first lane that is free in all of its days."""
+    bars: list[Bar] = []
+    taken: set[tuple[int, int]] = set()  # column and lane
+    for column, day in enumerate(days, 1):
+        for item in [*day.all_day, *day.dues, *(s.meeting for s in day.slots if with_hours)]:
+            long = isinstance(item, Meeting) and item.all_day and item.repeat == "none"
+            if long and column > 1 and item in days[column - 2].all_day:
+                continue  # its bar began on an earlier day
+            span = 1
+            while long and column + span <= len(days) and item in days[column + span - 1].all_day:
+                span += 1
+            columns = range(column, column + span)
+            lane = next(n for n in itertools.count() if not any((c, n) in taken for c in columns))
+            taken.update((c, lane) for c in columns)
+            begins = not long or item.first_on == day.date.isoformat()
+            ends = not long or item.last_on == days[column + span - 2].date.isoformat()
+            bars.append(Bar(item, column, span, lane, begins, ends))
+    return bars

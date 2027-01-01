@@ -6,16 +6,17 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from icalendar import Calendar
 
-from moodleplus.db import connect
+from moodleplus.db import connect, init_schema
 from moodleplus.errors import NotFound, ValidationError
 from moodleplus.services.assignments import AssignmentService
 from moodleplus.services.calendar_export import CalendarExport
 from moodleplus.services.calendar_import import CalendarImport, fetch
+from moodleplus.services.calendar_settings import CalendarSettings
 from moodleplus.services.content import FileStore
 from moodleplus.services.gradebook import ExamService
-from moodleplus.services.timetable import Meetings, Timetable
-from tests.conftest import login
-from tests.test_timetable import HOURS, MONDAY, SUNDAY, TUESDAY, Clock, _as, _names, site  # noqa: F401 (a fixture)
+from moodleplus.services.meetings import Meetings
+from moodleplus.services.timetable import Timetable
+from tests.test_timetable import HOURS, MONDAY, SUNDAY, TUESDAY, Clock, _as, _names, site, weekly  # noqa: F401 (a fixture)
 
 NOW = datetime(2026, 11, 25, 12, 0)  # a Wednesday
 
@@ -64,7 +65,7 @@ def test_the_whole_timetable_as_a_calendar(db, out, asg, people):
     meetings.add_to_course(c, "lecture", SUNDAY, "10:00", "13:00", "בניין 3")
     hidden = meetings.add_to_course(c, "practice", MONDAY, "10:00", "11:00", "")
     meetings.set_hidden(s1, hidden.id, True)
-    meetings.add_own(s1, "אימון", TUESDAY, "18:00", "19:30", "")
+    weekly(meetings, s1, "אימון", TUESDAY, "18:00", "19:30")
     asg.create(c, "מטלה 1", "", "2026-11-28T23:59")
     ExamService(db).create(c, "מבחן", "exam", "2027-02-01")
     found = events(out.everything(s1))
@@ -94,6 +95,40 @@ def test_a_personal_link_can_be_replaced_and_closed(out, people):
         out.user_of(second)
 
 
+def test_what_came_from_another_calendar_or_is_not_shown_stays_here(db, out, into, asg, people):
+    """A calendar that reads the personal link would otherwise get its own events back, and show each of them twice."""
+    c, s1, settings = people["course"].id, people["s1"], CalendarSettings(db)
+    into.add(s1, ics(event()))
+    weekly(Meetings(db), s1, "אימון", TUESDAY, "18:00", "19:30")
+    asg.create(c, "מטלה 1", "", "2026-11-28T23:59")
+    assert set(events(out.everything(s1))) == {"אימון", f"להגשה: מטלה 1, {people['course'].name}"}
+    settings.show(s1, f"course-{c}", False)
+    assert set(events(out.everything(s1))) == {"אימון"}
+
+
+@pytest.mark.parametrize("repeat, rule", [
+    ("day", {"FREQ": ["DAILY"]}), ("week", {"FREQ": ["WEEKLY"]}), ("2weeks", {"FREQ": ["WEEKLY"], "INTERVAL": [2]}),
+    ("month", {"FREQ": ["MONTHLY"]}), ("year", {"FREQ": ["YEARLY"]}), ("none", None),
+])
+def test_every_repetition_goes_out(db, out, people, repeat, rule):
+    s1 = people["s1"]
+    Meetings(db).add_own(s1, title="חוג", on="2026-11-16", starts="18:00", ends="19:00", repeat=repeat, notes="להביא כדור")
+    found = events(out.everything(s1))["חוג"]
+    assert dict(found["rrule"]) == rule if rule else "rrule" not in found
+    assert found["dtstart"].dt.strftime("%Y-%m-%d %H:%M") == "2026-11-16 18:00" and found["description"] == "להביא כדור"
+
+
+def test_a_repetition_goes_out_with_its_end(db, out, people):
+    s1, meetings = people["s1"], Meetings(db)
+    meetings.add_own(s1, title="חוג", on="2026-11-16", starts="18:00", ends="19:00", repeat="week", repeat_until="2026-12-14")
+    meetings.add_own(s1, title="תורנות", on="2026-11-16", all_day=True, repeat="day", repeat_until="2026-11-30")
+    meetings.add_own(s1, title="נגמר", on="2026-09-07", starts="18:00", ends="19:00", repeat="week", repeat_until="2026-10-05")
+    found = events(out.everything(s1))
+    assert set(found) == {"חוג", "תורנות"}
+    assert found["חוג"]["rrule"]["UNTIL"][0].strftime("%Y-%m-%d %H:%M") == "2026-12-14 21:59"  # the end of that day in Israel
+    assert found["תורנות"]["rrule"]["UNTIL"] == [date(2026, 11, 30)]
+
+
 def test_one_event_for_google(db, out, people):
     m = Meetings(db).add_to_course(people["course"].id, "lecture", MONDAY, "10:00", "13:00", "בניין 3")
     link = out.one(people["s1"], "meeting", m.id).google_link()
@@ -106,7 +141,7 @@ def test_one_event_for_google(db, out, people):
 def test_what_is_not_mine_does_not_go_out(db, out, asg, people):
     from moodleplus.errors import Forbidden
 
-    own = Meetings(db).add_own(people["s1"], "אימון", MONDAY, "18:00", "19:00", "")
+    own = weekly(Meetings(db), people["s1"], "אימון", MONDAY, "18:00", "19:00")
     due = asg.create(people["course"].id, "מטלה", "", "2026-11-28T23:59")
     with pytest.raises(NotFound):
         out.one(people["s2"], "meeting", own.id)
@@ -167,7 +202,7 @@ def test_what_cannot_come_in_is_counted(into, people):
 
 def test_the_same_file_again_updates_and_does_not_double(into, db, people):
     s1, meetings = people["s1"], Meetings(db)
-    own = meetings.add_own(s1, "אימון", MONDAY, "18:00", "19:00", "")
+    own = weekly(meetings, s1, "אימון", MONDAY, "18:00", "19:00")
     into.add(s1, ics(event("a"), event("b")))
     into.add(s1, ics(event("a", title="ישיבה חדשה")))
     assert sorted(m.title for m in meetings.of_user(s1)[0]) == ["אימון", "ישיבה", "ישיבה חדשה"]
@@ -204,51 +239,147 @@ def test_only_known_calendars_are_opened():
     assert len(opened) == 2
 
 
-# ---------- once, written by hand ----------
-def test_something_of_mine_can_happen_only_once(db, table, people):
-    s1, meetings = people["s1"], Meetings(db)
-    m = meetings.add_own(s1, "רופא", "", "09:00", "09:30", "", repeat="once", on="2026-11-30")
-    assert m.once and m.day_name == "שני" and m.first_on == m.last_on == "2026-11-30"
-    assert _names(table.week(s1)) == {} and _names(table.week(s1, "2026-11-30")) == {"שני": ["רופא 09:00-09:30"]}
-    with pytest.raises(ValidationError, match="תאריך"):
-        meetings.add_own(s1, "רופא", "", "09:00", "09:30", "", repeat="once", on="")
-    m = meetings.update(m.id, TUESDAY, "09:00", "10:00", title="רופא", repeat="weekly")
-    assert not m.once and _names(table.week(s1)) == {"שלישי": ["רופא 09:00-10:00"]}
-
-
-# ---------- whole days ----------
+# ---------- written by hand: once, again and again, or for whole days ----------
 def _whole(week) -> dict:
     return {d.name: [m.title for m in d.all_day] for d in week.days if d.all_day}
 
 
+def test_something_of_mine_can_happen_only_once(db, table, people):
+    s1, meetings = people["s1"], Meetings(db)
+    m = meetings.add_own(s1, title="רופא", on="2026-11-30", starts="09:00", ends="09:30")
+    assert m.repeat == "none" and m.repeat_label == "" and m.day_name == "שני"
+    assert _names(table.week(s1)) == {} and _names(table.week(s1, "2026-11-30")) == {"שני": ["רופא 09:00-09:30"]}
+    assert _names(table.week(s1, "2026-12-07")) == {}
+    for wrong in ({"on": ""}, {"on": "מחר"}, {"ends": "08:00"}, {"starts": ""}, {"title": " "}, {"repeat": "hour"}):
+        with pytest.raises(ValidationError):
+            meetings.add_own(s1, **{"title": "רופא", "on": "2026-11-30", "starts": "09:00", "ends": "09:30"} | wrong)
+    m = meetings.update_own(m.id, title="רופא", on="2026-11-24", starts="09:00", ends="10:00", repeat="week")
+    assert m.repeat_label == "כל שבוע" and _names(table.week(s1)) == {"שלישי": ["רופא 09:00-10:00"]}
+
+
+@pytest.mark.parametrize("repeat, on, off", [
+    ("none", [], ["2026-12-01", "2026-12-07"]),
+    ("day", ["2026-12-01", "2026-12-06"], []),
+    ("week", ["2026-12-07", "2027-11-29"], ["2026-12-01"]),
+    ("2weeks", ["2026-12-14", "2027-01-11"], ["2026-12-07", "2026-12-21"]),
+    ("month", ["2026-12-30", "2027-01-30", "2027-03-30"], ["2026-12-31", "2027-02-28"]),  # February has no 30th
+    ("year", ["2027-11-30", "2028-11-30"], ["2026-12-30", "2027-11-29"]),
+])
+def test_how_often_something_repeats(db, people, repeat, on, off):
+    add = Meetings(db).add_own
+    for fields in ({"starts": "18:00", "ends": "19:00"}, {"all_day": True}):
+        m = add(people["s1"], title="חוג", on="2026-11-30", repeat=repeat, **fields)
+        assert m.is_on(date(2026, 11, 30)) and not m.is_on(date(2026, 11, 29)) and not m.is_on(date(2025, 11, 30))
+        assert [d for d in on if not m.is_on(date.fromisoformat(d))] == [] and [d for d in off if m.is_on(date.fromisoformat(d))] == []
+
+
+def test_a_repetition_can_have_an_end(db, people):
+    s1, meetings = people["s1"], Meetings(db)
+    fields = {"title": "חוג", "on": "2026-11-30", "starts": "18:00", "ends": "19:00"}
+    m = meetings.add_own(s1, **fields, repeat="week", repeat_until="2026-12-14")
+    assert [m.is_on(date(2026, 12, d)) for d in (7, 14, 21)] == [True, True, False]
+    assert m.repeat_label == "כל שבוע, עד 14 בדצמבר 2026"
+    assert meetings.add_own(s1, **fields, repeat_until="2026-12-14").last_on == "2026-11-30"  # once has no end to write
+    with pytest.raises(ValidationError, match="סיום"):
+        meetings.add_own(s1, **fields, repeat="week", repeat_until="2026-11-29")
+
+
+def test_the_next_time_and_the_last_time(db, people):
+    s1, meetings = people["s1"], Meetings(db)
+    weekly_one = meetings.add_own(s1, title="חוג", on="2026-11-30", starts="18:00", ends="19:00", repeat="2weeks", repeat_until="2026-12-20")
+    assert weekly_one.next_on(date(2026, 1, 1)) == date(2026, 11, 30) and weekly_one.next_on(date(2026, 12, 1)) == date(2026, 12, 14)
+    assert weekly_one.next_on(date(2026, 12, 15)) is None and weekly_one.last_before(date(2027, 1, 1)) == date(2026, 12, 14)
+    trip = meetings.add_own(s1, title="טיול", on="2026-11-27", until="2026-11-30", all_day=True)
+    assert trip.next_on(date(2026, 11, 29)) == date(2026, 11, 29) and trip.next_on(date(2026, 12, 1)) is None
+    birthday = meetings.add_own(s1, title="יום הולדת", on="2024-02-29", all_day=True, repeat="year")
+    assert birthday.next_on(date(2026, 11, 25)) == date(2028, 2, 29)
+    course = meetings.add_to_course(people["course"].id, "lecture", MONDAY, "10:00", "13:00")
+    assert course.next_on(date(2026, 11, 25)) == date(2026, 11, 30)
+
+
 def test_something_of_mine_can_take_whole_days(db, table, people):
     s1, meetings = people["s1"], Meetings(db)
-    trip = meetings.add_own(s1, "טיול", "", "", "", "אילת", repeat="days", on="2026-11-27", until="2026-11-30")
-    assert trip.all_day and not trip.once and trip.hours == "27–30 בנובמבר"
+    trip = meetings.add_own(s1, title="טיול", place="אילת", all_day=True, on="2026-11-27", until="2026-11-30")
+    assert trip.all_day and trip.hours == "27–30 בנובמבר"
     assert _whole(table.week(s1)) == {"שישי": ["טיול"], "שבת": ["טיול"]}
     week = table.week(s1, "2026-11-30")
-    assert _whole(week) == {"ראשון": ["טיול"], "שני": ["טיול"]} and _names(week) == {}
-    assert not week.is_empty and [m.id for m in week.own] == [trip.id]  # one window for editing, and not one for each day
+    assert _whole(week) == {"ראשון": ["טיול"], "שני": ["טיול"]} and _names(week) == {} and not week.is_empty
     assert _whole(table.week(people["s2"])) == {}
-    one = meetings.add_own(s1, "יום הולדת", "", "", "", "", repeat="days", on="2026-11-25", until="")
+    one = meetings.add_own(s1, title="יום הולדת", all_day=True, on="2026-11-25")
     assert one.hours == "יום שלם" and _whole(table.day(s1)) == {"רביעי": ["יום הולדת"]}
-    for on, until in (("", ""), ("2026-11-27", "2026-11-26"), ("2026-11-27", "x")):
+    for on, until, repeat in (("", "", "none"), ("2026-11-27", "2026-11-26", "none"), ("2026-11-27", "x", "none"),
+                              ("2026-11-27", "2026-11-28", "week")):  # a few days together don't repeat
         with pytest.raises(ValidationError):
-            meetings.add_own(s1, "טיול", "", "", "", "", repeat="days", on=on, until=until)
+            meetings.add_own(s1, title="טיול", all_day=True, on=on, until=until, repeat=repeat)
+
+
+def test_something_of_a_few_days_is_one_bar(db, table, asg, people):
+    s1, meetings = people["s1"], Meetings(db)
+    meetings.add_own(s1, title="טיול", all_day=True, on="2026-11-27", until="2026-12-01")
+    meetings.add_own(s1, title="צום", all_day=True, on="2026-11-30")
+    meetings.add_own(s1, title="רופא", on="2026-11-30", starts="09:00", ends="10:00")
+    asg.create(people["course"].id, "מטלה", "", "2026-12-02T23:59")
+    assert [(b.item.title, b.column, b.span, b.lane, b.begins, b.ends) for b in table.week(s1).bars] == [("טיול", 6, 2, 0, True, False)]
+    bars = {b.item.title: b for b in table.week(s1, "2026-11-30").bars}
+    assert set(bars) == {"טיול", "צום", "מטלה"}  # what has an hour stands in the hours
+    assert (bars["טיול"].column, bars["טיול"].span, bars["טיול"].begins, bars["טיול"].ends) == (1, 3, False, True)
+    assert bars["צום"].lane == 1 and bars["מטלה"].lane == 0  # the trip has ended, so its place is free again
+
+    last = table.month(s1, "2026-11-01").rows[4]  # from 29 November
+    assert {b.item.title: (b.column, b.lane) for b in last.bars} == {"טיול": (1, 0), "צום": (2, 1), "רופא": (2, 2), "מטלה": (4, 0)}
+    assert last.more == [0] * 7
+    meetings.add_own(s1, title="עוד", on="2026-11-30", starts="11:00", ends="12:00")
+    last = table.month(s1, "2026-11-01").rows[4]
+    assert last.more == [0, 1, 0, 0, 0, 0, 0] and "עוד" not in {b.item.title for b in last.bars}
 
 
 def test_whole_days_can_become_hours_and_back(db, table, people):
     s1, meetings = people["s1"], Meetings(db)
-    m = meetings.add_own(s1, "כנס", "", "", "", "", repeat="days", on="2026-11-24", until="2026-11-25")
-    m = meetings.update(m.id, TUESDAY, "09:00", "10:00", title="כנס", repeat="weekly")
-    assert (m.first_on, m.last_on, m.all_day) == ("", "", False) and _names(table.week(s1)) == {"שלישי": ["כנס 09:00-10:00"]}
-    m = meetings.update(m.id, "", "", "", title="כנס", repeat="days", on="2026-11-25")
+    m = meetings.add_own(s1, title="כנס", all_day=True, on="2026-11-24", until="2026-11-25")
+    m = meetings.update_own(m.id, title="כנס", on="2026-11-24", starts="09:00", ends="10:00")
+    assert (m.first_on, m.last_on, m.all_day) == ("2026-11-24", "2026-11-24", False)
+    assert _names(table.week(s1)) == {"שלישי": ["כנס 09:00-10:00"]} and _whole(table.week(s1)) == {}
+    m = meetings.update_own(m.id, title="כנס", all_day=True, on="2026-11-25")
     assert m.all_day and _whole(table.week(s1)) == {"רביעי": ["כנס"]} and _names(table.week(s1)) == {}
+
+
+def test_moving_something_of_mine_to_another_time(db, people):
+    s1, meetings = people["s1"], Meetings(db)
+    once = meetings.add_own(s1, title="רופא", on="2026-11-30", starts="09:00", ends="09:30", notes="תוצאות")
+    once = meetings.move(once.id, "2026-11-30", "2026-12-02", "11:15", "12:00")
+    assert (once.first_on, once.last_on, once.hours, once.day_name, once.notes) == ("2026-12-02", "2026-12-02", "11:15–12:00", "רביעי", "תוצאות")
+    every = meetings.add_own(s1, title="חוג", on="2026-11-02", starts="18:00", ends="19:00", repeat="week", repeat_until="2026-12-28")
+    every = meetings.move(every.id, "2026-11-23", "2026-11-24", "18:30", "19:30")  # the fourth time was dragged, and all of them move
+    assert (every.first_on, every.last_on, every.day_name, every.hours) == ("2026-11-03", "2026-12-28", "שלישי", "18:30–19:30")
+    for was, on, starts, ends in (("x", "2026-11-24", "18:00", "19:00"), ("2026-11-24", "", "18:00", "19:00"),
+                                  ("2026-11-24", "2026-11-25", "19:00", "18:00")):
+        with pytest.raises(ValidationError):
+            meetings.move(every.id, was, on, starts, ends)
+    trip = meetings.add_own(s1, title="טיול", all_day=True, on="2026-11-27")
+    with pytest.raises(ValidationError):
+        meetings.move(trip.id, "2026-11-27", "2026-11-28", "10:00", "11:00")
+
+
+def test_what_was_saved_before_there_were_repetitions(tmp_path, people):
+    """The table on the site is older than these two columns. Every row has to stay when it was."""
+    conn = connect(str(tmp_path / "old.db"))
+    init_schema(conn)
+    conn.execute("INSERT INTO users (id, email, name, role) VALUES (1, 'a@t.il', 'א', 'student')")
+    for column in ("repeat", "notes"):
+        conn.execute(f"ALTER TABLE meetings DROP COLUMN {column}")
+    row = "INSERT INTO meetings (user_id, title, weekday, starts, ends, first_on, last_on) VALUES (1, ?, 1, ?, ?, ?, ?)"
+    conn.executemany(row, [("כל שבוע", "10:00", "11:00", "", ""), ("פעם", "10:00", "11:00", "2026-11-30", "2026-11-30"),
+                           ("טיול", "", "", "2026-11-30", "2026-12-02"), ("סמסטר", "10:00", "11:00", "2026-11-30", "2027-01-25")])
+    init_schema(conn)
+    init_schema(conn)  # the next start of the site changes nothing
+    found = {r["title"]: r["repeat"] for r in conn.execute("SELECT title, repeat FROM meetings")}
+    conn.close()
+    assert found == {"כל שבוע": "week", "פעם": "none", "טיול": "none", "סמסטר": "week"}
 
 
 def test_whole_days_go_out_as_whole_days(db, out, people):
     s1 = people["s1"]
-    m = Meetings(db).add_own(s1, "טיול", "", "", "", "", repeat="days", on="2026-11-27", until="2026-11-30")
+    m = Meetings(db).add_own(s1, title="טיול", all_day=True, on="2026-11-27", until="2026-11-30")
     trip = events(out.everything(s1))["טיול"]
     assert (trip["dtstart"].dt, trip["dtend"].dt) == (date(2026, 11, 27), date(2026, 12, 1))  # the end isn't included
     assert "rrule" not in trip
@@ -270,9 +401,9 @@ def test_whole_days_come_in(into, table, people):
 
 def test_whole_days_on_the_page(client, site):  # noqa: F811
     _as(client, site["student"])
-    client.post("/timetable/meetings", data={"title": "טיול", "repeat": "days", "on": "2026-11-23", "until": "2026-11-25"})
-    page = client.get("/timetable?day=2026-11-23").get_data(as_text=True)
-    assert page.count('<dialog id="own-') == 1 and page.count('data-open-dialog="own-') == 3 and "23–25 בנובמבר" in page
+    client.post("/timetable/meetings", data={"title": "טיול", "all_day": "1", "on": "2026-11-23", "until": "2026-11-25"})
+    page = client.get("/timetable?view=week&day=2026-11-23").get_data(as_text=True)
+    assert page.count('data-item="meeting-') == 1 and page.count('<template id="item-meeting-') == 1 and "23–25 בנובמבר" in page
     for view in ("day", "month"):
         assert "טיול" in client.get(f"/timetable?view={view}&day=2026-11-24").get_data(as_text=True)
 

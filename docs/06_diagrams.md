@@ -403,8 +403,10 @@ classDiagram
     +starts
     +ends
     +place
+    +notes
     +first_on
     +last_on
+    +repeat
     +is_own() bool
     +is_on(day) bool
   }
@@ -412,8 +414,14 @@ classDiagram
     +of_course(course_id) list
     +of_user(user) tuple
     +add_to_course(course_id, kind, weekday, starts, ends, place) Meeting
-    +add_own(user, title, weekday, starts, ends, place, repeat, on) Meeting
+    +add_own(user, fields) Meeting
+    +move(meeting_id, was, on, starts, ends) Meeting
     +set_hidden(user, meeting_id, hidden) Meeting
+  }
+  class CalendarSettings {
+    +of_user(user) list
+    +show(user, calendar, shown)
+    +paint(user, calendar, color)
   }
   class MeetingRequests {
     +ask(course_id, user, action, meeting_id) MeetingRequest
@@ -426,23 +434,36 @@ classDiagram
     +new_token(user) str
   }
   class CalendarImport {
-    +add(user, data) Report
+    +add(user, data) int
     +clear(user)
   }
   class Timetable {
     +day(user, day) OneDay
     +week(user, day) Week
     +month(user, day) Month
+    +year(user, day) Year
+    +upcoming(user, day) Listing
+    +search(user, text) Listing
   }
-  class Week {
+  class Page {
     +days
-    +hours
-    +hidden
+    +focus
+    +bars() list
   }
+  class OneDay
+  class Week
+  class Month {
+    +rows() list
+  }
+  class Year {
+    +months() list
+  }
+  class Listing
   class Day {
     +date
     +slots
     +dues
+    +all_day
   }
   class Slot {
     +meeting
@@ -460,12 +481,19 @@ classDiagram
   Timetable --> Meetings : hours
   Timetable --> AssignmentService : due dates and submissions
   Timetable ..> ExamService : exams
-  Timetable ..> Week : builds
+  Timetable --> CalendarSettings : what is hidden
+  Timetable ..> Page : builds
+  Page <|-- OneDay
+  OneDay <|-- Week
+  Page <|-- Month
+  Page <|-- Year
+  Page <|-- Listing
   MeetingRequests --> Meetings : changes after approval
   CalendarExport --> Meetings : hours
   CalendarExport --> AssignmentService : due dates
+  CalendarExport --> CalendarSettings : what is hidden
   CalendarImport ..> Meeting : adds
-  Week "1" *-- "7" Day
+  Page "1" *-- "*" Day
   Day "1" *-- "*" Slot
   Day "1" *-- "*" Due
   Slot --> Meeting

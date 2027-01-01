@@ -1,7 +1,7 @@
-"""The fixed hours of the courses, what lecturers ask to change in them, and the personal day, week and month that are
-built from them."""
+"""The fixed hours of the courses, what lecturers ask to change in them, and the personal calendar that is built from them:
+a day, a week, a month, a year, a list and a search."""
 import io
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from werkzeug.datastructures import FileStorage
@@ -9,11 +9,13 @@ from werkzeug.datastructures import FileStorage
 from moodleplus.db import connect
 from moodleplus.errors import Forbidden, NotFound, ValidationError
 from moodleplus.services.assignments import AssignmentService
+from moodleplus.services.calendar_settings import CalendarSettings
 from moodleplus.services.content import FileStore
 from moodleplus.services.courses import CourseService, EnrollmentService
 from moodleplus.services.gradebook import ExamService
 from moodleplus.services.meeting_requests import MeetingRequests
-from moodleplus.services.timetable import Meetings, Timetable
+from moodleplus.services.meetings import Meetings
+from moodleplus.services.timetable import Timetable
 from moodleplus.services.users import UserService
 from tests.conftest import login
 
@@ -55,6 +57,12 @@ def _names(week) -> dict:
             for d in week.days if d.slots}
 
 
+def weekly(meetings, user, title, weekday, starts, ends, place=""):
+    """An event of the user's own, every week since September."""
+    on = date(2026, 9, 6) + timedelta(days=int(weekday))  # the 6th is a Sunday
+    return meetings.add_own(user, title=title, on=on.isoformat(), starts=starts, ends=ends, place=place, repeat="week")
+
+
 # ---------- the hours of a course ----------
 def test_the_hours_of_a_course_are_in_the_week_of_everyone_in_it(meetings, table, people):
     m = meetings.add_to_course(people["course"].id, "lecture", SUNDAY, "10:00", "13:00", " בניין 3 ")
@@ -68,7 +76,7 @@ def test_the_hours_of_a_course_are_in_the_week_of_everyone_in_it(meetings, table
 def test_changes_show_at_once(db, meetings, table, people):
     c, s1 = people["course"], people["s1"]
     m = meetings.add_to_course(c.id, "lecture", SUNDAY, "10:00", "13:00", "")
-    meetings.update(m.id, kind="lab", weekday=MONDAY, starts="08:30", ends="10:00", place="מעבדה 2")
+    meetings.update_hours(m.id, kind="lab", weekday=MONDAY, starts="08:30", ends="10:00", place="מעבדה 2")
     assert _names(table.week(s1)) == {"שני": ["מבוא להנדסת תוכנה 08:30-10:00"]}
     CourseService(db).update(c.id, "הנדסת תוכנה", "", "")
     assert _names(table.week(s1)) == {"שני": ["הנדסת תוכנה 08:30-10:00"]}
@@ -97,14 +105,14 @@ def test_wrong_hours_are_refused(meetings, people, change, message):
         meetings.add_to_course(people["course"].id, **fields)
     m = meetings.add_to_course(people["course"].id, "lecture", SUNDAY, "10:00", "13:00", "")
     with pytest.raises(ValidationError, match=message):
-        meetings.update(m.id, **fields)
+        meetings.update_hours(m.id, **fields)
     assert meetings.of_course(people["course"].id) == [m]
 
 
 # ---------- what a user adds ----------
 def test_what_a_user_adds_is_only_theirs(meetings, table, people):
     s1, s2, admin = people["s1"], people["s2"], people["admin"]
-    m = meetings.add_own(s1, " אימון ", MONDAY, "18:00", "19:30", "הספורטק")
+    m = weekly(meetings, s1, " אימון ", MONDAY, "18:00", "19:30", "הספורטק")
     assert _names(table.week(s1)) == {"שני": ["אימון 18:00-19:30"]}
     assert _names(table.week(s2)) == {} and _names(table.week(admin)) == {}
     assert meetings.editable(m.id, s1) == m
@@ -112,9 +120,10 @@ def test_what_a_user_adds_is_only_theirs(meetings, table, people):
         with pytest.raises(NotFound):  # not "forbidden": nobody has to know that it exists
             meetings.editable(m.id, other)
     with pytest.raises(ValidationError):
-        meetings.add_own(s1, "  ", MONDAY, "18:00", "19:30", "")
-    meetings.update(m.id, title="ריצה", weekday=MONDAY, starts="18:00", ends="19:00", place="")
-    assert _names(table.week(s1)) == {"שני": ["ריצה 18:00-19:00"]}
+        weekly(meetings, s1, "  ", MONDAY, "18:00", "19:30")
+    meetings.update_own(m.id, title="ריצה", on="2026-11-23", starts="18:00", ends="19:00", repeat="week", notes="נעליים")
+    assert _names(table.week(s1)) == {"שני": ["ריצה 18:00-19:00"]} and meetings.get(m.id).notes == "נעליים"
+    assert _names(table.week(s1, "2026-11-16")) == {}  # it starts on the day that was written
 
 
 def test_only_an_admin_changes_the_hours_of_a_course(meetings, people):
@@ -197,7 +206,7 @@ def test_wrong_requests_are_refused(asks, meetings, people):
         asks.ask(c, lecturer, "add", **NEW | {"ends": "10:00"})
     with pytest.raises(ValidationError, match="לא שינית"):
         asks.ask(c, lecturer, "change", m.id, **NEW)
-    own = meetings.add_own(people["s1"], "אימון", MONDAY, "18:00", "19:30", "")
+    own = weekly(meetings, people["s1"], "אימון", MONDAY, "18:00", "19:30", "")
     with pytest.raises(NotFound):  # not hours of this course
         asks.ask(c, lecturer, "delete", own.id)
     assert asks.pending() == []
@@ -222,7 +231,7 @@ def test_only_hours_of_my_courses_can_be_hidden(meetings, people):
     m = meetings.add_to_course(people["course"].id, "lecture", SUNDAY, "10:00", "13:00", "")
     with pytest.raises(Forbidden):
         meetings.set_hidden(people["outsider"], m.id, True)
-    own = meetings.add_own(people["s1"], "אימון", MONDAY, "18:00", "19:30", "")
+    own = weekly(meetings, people["s1"], "אימון", MONDAY, "18:00", "19:30", "")
     with pytest.raises(NotFound):  # your own thing is deleted, not hidden
         meetings.set_hidden(people["s1"], own.id, True)
 
@@ -232,7 +241,7 @@ def test_a_week_starts_on_sunday_and_can_be_moved(table, people):
     week = table.week(people["s1"])
     assert [d.date for d in week.days] == [date(2026, 11, n) for n in range(22, 29)]
     assert [d.name for d in week.days if d.is_today] == ["רביעי"]
-    assert (week.is_current, week.previous, week.next) == (True, "2026-11-15", "2026-11-29")
+    assert (week.is_current, week.previous, week.next) == (True, "2026-11-18", "2026-12-02")  # the same day in the week
     assert week.label == "22–28 בנובמבר"
     later = table.week(people["s1"], "2026-12-29")  # any day of the week
     assert later.days[0].date == date(2026, 12, 27) and not later.is_current
@@ -256,8 +265,8 @@ def test_the_week_has_all_seven_days(table, people):
 
 def test_one_day(meetings, table, asg, people):
     s1 = people["s1"]
-    meetings.add_own(s1, "אימון", SATURDAY, "18:00", "19:30", "")
-    meetings.add_own(s1, "עבודה", FRIDAY, "08:00", "12:00", "")
+    weekly(meetings, s1, "אימון", SATURDAY, "18:00", "19:30", "")
+    weekly(meetings, s1, "עבודה", FRIDAY, "08:00", "12:00", "")
     asg.create(people["course"].id, "מטלה", "", "2026-11-28T23:59")
     page = table.day(s1, "2026-11-28")
     assert _names(page) == {"שבת": ["אימון 18:00-19:30"]} and len(page.days) == 1
@@ -269,35 +278,108 @@ def test_one_day(meetings, table, asg, people):
 
 def test_a_month_is_made_of_whole_weeks(meetings, table, asg, people):
     s1 = people["s1"]
-    meetings.add_own(s1, "אימון", MONDAY, "18:00", "19:30", "")
+    weekly(meetings, s1, "אימון", MONDAY, "18:00", "19:30", "")
     asg.create(people["course"].id, "מטלה", "", "2026-11-28T23:59")
     page = table.month(s1, "2026-11-17")
-    assert [len(w) for w in page.weeks] == [7] * 5
+    assert [len(w.days) for w in page.rows] == [7] * 5
     assert page.days[0].date == date(2026, 11, 1) and page.days[-1].date == date(2026, 12, 5)
     assert [d.date.day for d in page.days if d.slots and d.date.month == 11] == [2, 9, 16, 23, 30]
     assert [d.date.day for d in page.days if d.dues] == [28]
     assert (page.label, page.previous, page.next) == ("נובמבר 2026", "2026-10-01", "2026-12-01")
     assert page.is_current and not table.month(s1, page.next).is_current
     assert table.month(s1, "2026-12-31").next == "2027-01-01" and table.month(s1, "2027-02-01").first == date(2027, 2, 1)
+    assert page.focus == date(2026, 11, 17) and table.month(s1).focus == date(2026, 11, 25)  # the chosen day is today, or what was asked
+    assert table.month(s1, "2026-12-01").previous == "2026-11-25"  # back in this month, so on today
 
 
-def test_the_hours_on_the_side_fit_what_is_in_the_week(meetings, table, people):
+def test_a_year_is_twelve_small_months(table, people):
+    page = table.year(people["s1"], "2026-07-20")
+    assert (page.label, page.previous, page.next) == ("2026", "2025-07-20", "2027-07-20")
+    assert [m.name for m in page.months][:3] == ["ינואר", "פברואר", "מרץ"] and len(page.months) == 12
+    february = page.months[1]
+    assert february.first == date(2026, 2, 1) and february.blanks == 0 and february.length == 28  # it starts on a Sunday
+    assert (page.months[10].blanks, page.months[10].length) == (0, 30) and page.months[0].blanks == 4
+    assert page.is_current and not table.year(people["s1"], "2027-01-01").is_current
+
+
+def test_a_list_has_only_days_with_something(meetings, table, asg, people):
     s1 = people["s1"]
-    assert table.week(s1).hours == list(range(8, 16))  # an ordinary day when there is nothing
-    early = meetings.add_own(s1, "ריצה", MONDAY, "06:45", "07:30", "")
-    late = meetings.add_own(s1, "מקהלה", TUESDAY, "20:00", "21:15", "")
+    weekly(meetings, s1, "אימון", MONDAY, "18:00", "19:30")
+    asg.create(people["course"].id, "מטלה", "", "2026-12-01T23:59")
+    page = table.upcoming(s1)
+    assert [d.date for d in page.days][:3] == [date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 7)]  # from today on
+    assert page.next == "2026-12-25" and table.upcoming(s1, page.next).days[0].date == date(2026, 12, 28)
+
+
+# ---------- searching ----------
+def test_searching_finds_each_thing_once(db, meetings, table, asg, people):
+    c, s1 = people["course"].id, people["s1"]
+    meetings.add_to_course(c, "practice", TUESDAY, "10:00", "11:00", "מעבדה 2")
+    meetings.add_own(s1, title="רופא", on="2026-11-02", starts="09:00", ends="10:00", notes="להביא מעבדה")
+    meetings.add_own(people["s2"], title="מעבדה של מישהו אחר", on="2026-12-02", starts="09:00", ends="10:00")
+    asg.create(c, "דוח מעבדה", "", "2026-11-27T23:59")
+    ExamService(db).create(c, "מבחן", "exam", "2026-12-20")
+
+    def found(text):
+        return [(d.date.isoformat(), [x.assignment.title if x.assignment else x.exam.title for x in d.dues]
+                 or [s.meeting.title for s in d.slots]) for d in table.search(s1, text).days]
+
+    assert found("מעבדה") == [("2026-11-27", ["דוח מעבדה"]), ("2026-12-01", ["מבוא להנדסת תוכנה"]),
+                              ("2026-11-02", ["רופא"])]  # what comes, and after it what was
+    assert found(" מבוא  מבחן ") == [("2026-12-20", ["מבחן"])]  # every word, also in the name of the course
+    assert found("תרגול") == [("2026-12-01", ["מבוא להנדסת תוכנה"])]
+    assert found("אין כזה") == [] and found("  ") == []
+
+
+# ---------- calendars: what is shown, and in what colour ----------
+def test_calendars_that_a_user_turned_off_are_left_out(db, meetings, table, asg, people):
+    c, s1, settings = people["course"].id, people["s1"], CalendarSettings(db)
+    meetings.add_to_course(c, "lecture", SUNDAY, "10:00", "13:00", "")
+    weekly(meetings, s1, "אימון", MONDAY, "18:00", "19:30")
+    asg.create(c, "מטלה", "", "2026-11-26T23:59")
+    settings.show(s1, f"course-{c}", False)
     week = table.week(s1)
-    assert week.hours == list(range(6, 22))
+    assert _names(week) == {"שני": ["אימון 18:00-19:30"]} and not any(d.dues for d in week.days)
+    assert table.search(s1, "מטלה").days == [] and len(_names(table.week(people["s2"]))) == 1
+    settings.show(s1, "mine", False)
+    settings.show(s1, f"course-{c}", True)
+    week = table.week(s1)
+    assert list(_names(week)) == ["ראשון"] and sum(len(d.dues) for d in week.days) == 1
+
+
+def test_every_user_chooses_their_own_colours(db, people):
+    c, s1, settings = people["course"].id, people["s1"], CalendarSettings(db)
+    assert settings.colors(s1) == {} and settings.hidden(s1) == set()  # calm until someone chooses
+    settings.paint(s1, f"course-{c}", "blue")
+    settings.show(s1, f"course-{c}", False)
+    settings.paint(s1, "mine", "green")
+    settings.paint(s1, "mine", "")
+    assert settings.colors(s1) == {f"course-{c}": "blue"} and settings.hidden(s1) == {f"course-{c}"}
+    assert settings.colors(people["s2"]) == {}
+    for user, calendar, color in ((s1, "mine", "pink; x"), (s1, "strange", "blue"), (s1, "course-x", "blue")):
+        with pytest.raises(ValidationError):
+            settings.paint(user, calendar, color)
+    with pytest.raises(Forbidden):
+        settings.paint(people["outsider"], f"course-{c}", "blue")
+
+
+def test_a_page_opens_near_the_first_thing_on_it(meetings, table, people):
+    s1 = people["s1"]
+    assert table.week(s1).opens_at == 8  # when there is nothing earlier
+    early = weekly(meetings, s1, "ריצה", MONDAY, "06:45", "07:30", "")
+    late = weekly(meetings, s1, "מקהלה", TUESDAY, "20:00", "21:15", "")
+    week = table.week(s1)
+    assert week.opens_at == 6
     slots = {s.meeting.id: s for d in week.days for s in d.slots}
-    assert (slots[early.id].top, slots[early.id].length) == (45, 45)
-    assert (slots[late.id].top, slots[late.id].length) == (14 * 60, 75)
+    assert (slots[early.id].top, slots[early.id].length) == (6 * 60 + 45, 45)  # minutes from midnight
+    assert (slots[late.id].top, slots[late.id].length) == (20 * 60, 75)
 
 
 def test_things_at_the_same_time_stand_side_by_side(meetings, table, people):
     s1 = people["s1"]
     for title, starts, ends in (("א", "10:00", "12:00"), ("ב", "11:00", "13:00"), ("ג", "12:00", "14:00"),
                                 ("ד", "14:00", "15:00")):
-        meetings.add_own(s1, title, SUNDAY, starts, ends, "")
+        weekly(meetings, s1, title, SUNDAY, starts, ends, "")
     slots = {s.meeting.title: (s.lane, s.lanes) for s in table.week(s1).days[0].slots}
     # א ends when ג starts, so they share a side. ד starts after all of them and gets the whole width
     assert slots == {"א": (0, 2), "ב": (1, 2), "ג": (0, 2), "ד": (0, 1)}
@@ -325,7 +407,7 @@ def test_a_week_with_nothing_in_it(meetings, table, asg, people):
     assert table.week(people["s1"]).is_empty
     asg.create(people["course"].id, "מטלה 1", "", "2026-11-26T23:59")
     assert not table.week(people["s1"]).is_empty
-    meetings.add_own(people["outsider"], "אימון", MONDAY, "18:00", "19:30", "")
+    weekly(meetings, people["outsider"], "אימון", MONDAY, "18:00", "19:30", "")
     assert not table.week(people["outsider"]).is_empty
 
 
@@ -419,19 +501,38 @@ def test_who_can_change_the_hours(client, site):
 def test_day_week_and_month_pages(client, site):
     site["meetings"].add_to_course(site["course"].id, **HOURS)
     _as(client, site["student"])
-    for view, label in (("day", "יום ראשון, 22 בנובמבר"), ("week", "22–28 בנובמבר"), ("month", "נובמבר 2026")):
+    for view, label in (("day", "יום ראשון, 22 בנובמבר"), ("week", "22–28 בנובמבר"), ("month", "נובמבר 2026"), ("list", "לוגיקה")):
         page = client.get(f"/timetable?view={view}&day=2026-11-22").get_data(as_text=True)
         assert label in page and "לוגיקה" in page and "view=month" in page and "view=day" in page
+    page = client.get("/timetable?view=year&day=2026-11-22").get_data(as_text=True)
+    assert "נובמבר" in page and "view=month&amp;day=2026-11-01" in page
+    assert "לוגיקה" in client.get("/timetable?view=list&q=לוגיקה").get_data(as_text=True)
+    assert "לא נמצא" in client.get("/timetable?view=list&q=אין כזה").get_data(as_text=True)
     assert client.get("/timetable?view=strange&day=x").status_code == 200
+
+
+def test_only_the_calendar_itself_comes_when_moving_between_pages(client, site):
+    _as(client, site["student"])
+    for view in ("day", "week", "month", "year", "list"):
+        part = client.get(f"/timetable?view={view}&day=2026-11-22&part=1")
+        text = part.get_data(as_text=True)
+        assert text.lstrip().startswith("<div") and "<html" not in text and f'data-view="{view}"' in text
+        assert "no-store" in part.headers["Cache-Control"]
+
+
+def test_the_hours_are_there_also_when_nothing_is(client, site):
+    for user in ("student", "lecturer", "admin", "outsider"):
+        page = _as(client, site[user]).get("/timetable").get_data(as_text=True)
+        assert page.count('class="cal-col') == 7 and "23:00" in page
 
 
 def test_a_student_arranges_their_own_week(client, site):
     c, meetings = site["course"].id, site["meetings"]
     m = meetings.add_to_course(c, **HOURS)
     _as(client, site["student"])
-    answer = client.post("/timetable/meetings", data={"title": "חוג שחמט", "weekday": MONDAY, "starts": "18:00",
-                                                      "ends": "19:00", "place": "", "view": "day", "day": "2026-11-23"})
-    assert answer.headers["Location"] == "/timetable?view=day&day=2026-11-23"  # back to the same page
+    answer = client.post("/timetable/meetings", data={"title": "חוג שחמט", "on": "2026-11-23", "starts": "18:00",
+                                                      "ends": "19:00", "repeat": "week", "view": "day"})
+    assert answer.headers["Location"] == "/timetable?view=day&day=2026-11-23"  # to the day it is on
     page = client.get("/timetable").get_data(as_text=True)
     own = next(s.meeting for d in Timetable(connect(client.application.config["DATABASE"]), _NoAssignments())
                .week(site["student"]).days for s in d.slots if s.meeting.is_own)
@@ -440,14 +541,15 @@ def test_a_student_arranges_their_own_week(client, site):
 
     client.post(f"/meetings/{m.id}/hide", data={"hidden": "1"})
     page = client.get("/timetable").get_data(as_text=True)
-    assert "מוסתר" in page and "10:00–12:00" in page  # in the list of what is hidden
+    assert "קבוצות שהסתרת" in page and "10:00–12:00" in page  # in the list of what is hidden
     client.post(f"/meetings/{m.id}/hide", data={"hidden": "0"})
-    assert "מוסתר" not in client.get("/timetable").get_data(as_text=True)
+    assert "קבוצות שהסתרת" not in client.get("/timetable").get_data(as_text=True)
 
     assert "חוג שחמט" not in _as(client, site["lecturer"]).get("/timetable").get_data(as_text=True)
     client.post(f"/meetings/{own.id}/delete")
     assert "חוג שחמט" in _as(client, site["student"]).get("/timetable").get_data(as_text=True)
     client.post(f"/meetings/{own.id}/delete")
+    assert "״חוג שחמט״ נמחק" in client.get("/timetable").get_data(as_text=True)
     assert "חוג שחמט" not in client.get("/timetable").get_data(as_text=True)
 
 
@@ -462,10 +564,82 @@ class _NoAssignments:
         return set()
 
 
+def test_an_admin_and_a_lecturer_add_the_hours_of_a_course_from_the_calendar(client, site):
+    c, meetings = site["course"].id, site["meetings"]
+    hours = {"kind": "lecture", "on": "2026-11-24", "starts": "10:00", "ends": "12:00", "place": "", "view": "week"}  # a Tuesday
+    assert f'value="course-{c}"' not in _as(client, site["student"]).get("/timetable").get_data(as_text=True)
+    assert client.post(f"/courses/{c}/meetings", json=hours).status_code == 403
+
+    assert f'value="course-{c}"' in _as(client, site["lecturer"]).get("/timetable").get_data(as_text=True)
+    answer = client.post(f"/courses/{c}/meetings", json=hours).get_json()
+    assert answer["ok"] and "מנהל המערכת" in answer["message"] and meetings.of_course(c) == []
+
+    _as(client, site["admin"])
+    answer = client.post(f"/courses/{c}/meetings", json=hours).get_json()
+    assert answer == {"ok": True, "message": "השעות נוספו. הן מופיעות עכשיו אצל כל מי שבקורס", "url": "/timetable?view=week&day=2026-11-24"}
+    m = meetings.of_course(c)[0]
+    assert (m.day_name, m.hours, m.repeat) == ("שלישי", "10:00–12:00", "week")
+    client.post(f"/meetings/{m.id}", json=hours | {"on": "2026-11-25", "place": "בניין 8"})
+    assert [(m.day_name, m.place) for m in meetings.of_course(c)] == [("רביעי", "בניין 8")]
+
+
+def test_moving_and_changing_without_leaving_the_page(client, site):
+    """The calendar's own script sends JSON, and gets what to say and where to go."""
+    _as(client, site["student"])
+    fields = {"title": "אימון", "on": "2026-11-23", "starts": "18:00", "ends": "19:00", "repeat": "week", "view": "week"}
+    answer = client.post("/timetable/meetings", json=fields).get_json()
+    assert answer["ok"] and answer["url"] == "/timetable?view=week&day=2026-11-23"
+    m = site["meetings"].of_user(site["student"])[0][0]
+    wrong = client.post(f"/meetings/{m.id}", json=fields | {"ends": "17:00"})
+    assert wrong.status_code == 400 and "שעת הסיום" in wrong.get_json()["error"]
+    answer = client.post(f"/meetings/{m.id}/move", json={"was": "2026-11-23", "on": "2026-11-24", "starts": "18:30", "ends": "19:30"})
+    assert answer.get_json()["ok"] and "בכל השבועות" in answer.get_json()["message"]
+    m = site["meetings"].get(m.id)
+    assert (m.day_name, m.hours) == ("שלישי", "18:30–19:30")
+
+    course = site["meetings"].add_to_course(site["course"].id, **HOURS)
+    move = {"was": "2026-11-22", "on": "2026-11-23", "starts": "10:00", "ends": "12:00"}
+    assert client.post(f"/meetings/{course.id}/move", json=move).status_code == 403
+    for user, moved in (("lecturer", m), ("admin", m), ("admin", course)):  # the hours of a course aren't dragged by mistake
+        assert _as(client, site[user]).post(f"/meetings/{moved.id}/move", json=move).status_code in (403, 404)
+    assert site["meetings"].get(m.id) == m and site["meetings"].get(course.id) == course
+    assert _as(client, site["student"]).post(f"/meetings/{m.id}/delete", json={}).get_json()["ok"]
+    assert site["meetings"].of_user(site["student"])[0] == [course]
+
+
+def test_the_last_view_comes_back(client, site):
+    phone = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Mobile/15E148 Safari/604.1"}
+    _as(client, site["student"])
+    assert 'data-view="week"' in client.get("/timetable").get_data(as_text=True)
+    assert 'data-view="day"' in client.get("/timetable", headers=phone).get_data(as_text=True)  # seven days are narrow there
+    client.set_cookie("calendar_view", "month")
+    for headers in ({}, phone):
+        assert 'data-view="month"' in client.get("/timetable", headers=headers).get_data(as_text=True)
+    assert 'data-view="day"' in client.get("/timetable?view=day").get_data(as_text=True)
+
+
+def test_choosing_which_calendars_to_see(client, site):
+    c = site["course"].id
+    site["meetings"].add_to_course(c, **HOURS)
+    _as(client, site["student"])
+    assert client.post("/timetable/calendars/settings", json={"calendar": f"course-{c}", "shown": False}).get_json()["ok"]
+    page = client.get("/timetable").get_data(as_text=True)
+    assert "10:00–12:00" not in page and f'data-calendar="course-{c}" aria-checked="false"' in page
+    client.post("/timetable/calendars/settings", json={"calendar": f"course-{c}", "shown": True})
+    client.post("/timetable/calendars/settings", json={"calendar": f"course-{c}", "color": "green"})
+    page = client.get("/timetable").get_data(as_text=True)
+    assert "10:00–12:00" in page and "cal-event is-green" in page
+    bad = client.post("/timetable/calendars/settings", json={"calendar": "x", "color": "green"})
+    assert bad.status_code == 400 and bad.get_json()["error"]
+    assert "cal-event is-green" not in _as(client, site["lecturer"]).get("/timetable").get_data(as_text=True)
+
+
 def test_an_empty_timetable_explains_itself_to_each_role(client, site):
-    assert "כשיתווספו שעות" in _as(client, site["student"]).get("/timetable").get_data(as_text=True)
-    page = _as(client, site["lecturer"]).get("/timetable").get_data(as_text=True)
-    assert f"/courses/{site['course'].id}/meetings" in page
+    hint = "עוד אין שעות לקורסים"
+    assert hint in _as(client, site["student"]).get("/timetable").get_data(as_text=True)
+    assert hint in _as(client, site["lecturer"]).get("/timetable").get_data(as_text=True)
+    site["meetings"].add_to_course(site["course"].id, **HOURS)
+    assert hint not in client.get("/timetable").get_data(as_text=True)
     client.get("/logout")
     with client.session_transaction() as s:
         s.clear()

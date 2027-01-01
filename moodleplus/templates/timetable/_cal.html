@@ -1,0 +1,40 @@
+{# The small parts of the calendar. Import with context: they use `tones` (the colours that the user chose), `user` and `now` #}
+{% set icons = {
+  'back': 'M9 5l7 7-7 7',
+  'next': 'M15 5l-7 7 7 7',
+  'search': 'M10.8 4.3a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.6 15.6l4.6 4.6',
+  'plus': 'M12 4.5v15M4.5 12h15',
+  'calendars': 'M4.5 8A2.5 2.5 0 0 1 7 5.5h10A2.5 2.5 0 0 1 19.5 8v9.5A2.5 2.5 0 0 1 17 20H7a2.5 2.5 0 0 1-2.5-2.5zM4.5 10.2h15M8.5 3.5v3.6M15.5 3.5v3.6',
+  'close': 'M6 6l12 12M18 6L6 18',
+  'check': 'M5 12.6l4.6 4.6L19 7.4',
+} %}
+{% macro icon(name, size=21) %}<svg viewBox="0 0 24 24" width="{{ size }}" height="{{ size }}" aria-hidden="true"><path d="{{ icons[name] }}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% endmacro %}
+
+{# the colour of something, by its calendar. Without one it is grey #}
+{% macro tone(item) %}{% if tones.get(item.calendar) %} is-{{ tones[item.calendar] }}{% endif %}{% endmacro %}
+
+{# an assignment of a student is like a reminder on the phone: an empty circle, and a check after it was submitted #}
+{% macro mark(item) %}{% if item.assignment is defined and item.assignment and user.role == 'student' %}{% set done = item.submission %}<i class="cal-mark{{ ' is-done' if done else ' is-late' if now > item.assignment.due_at }}"></i><span class="sr-only">{{ 'הוגש' if done else 'לא הוגש' }}: </span>{% endif %}{% endmacro %}
+
+{# what is written under the name #}
+{% macro under(item) %}{{ item.course.name if item.course is defined else [item.kind_label, item.place]|select|join(', ') }}{% endmacro %}
+
+{# a bar above the hours, or in a week of the month #}
+{% macro chip(bar, days) %}{% set item = bar.item %}{% set day = days[bar.column - 1] %}
+<button type="button" class="cal-chip{{ tone(item) }}{{ ' is-due' if item.course is defined }}{{ ' has-hour' if item.starts is defined and item.starts }}{{ '' if bar.begins else ' goes-back' }}{{ '' if bar.ends else ' goes-on' }}" style="grid-column:{{ bar.column }} / span {{ bar.span }};--row:{{ bar.lane + 2 }}" data-item="{{ item.key }}" data-date="{{ day.date }}" data-label="{{ day.label }}">{{ mark(item) }}{% if item.starts is defined and item.starts %}<time>{{ item.starts }}</time> {% endif %}{{ item.title }}</button>
+{% endmacro %}
+
+{# a day as a list, like under the month on the phone #}
+{% macro row(item, from, to='') %}
+<li><button type="button" class="cal-row{{ tone(item) }}" data-item="{{ item.key }}">
+  <span class="cal-row-text"><strong>{{ mark(item) }}{{ item.title }}</strong>{% set more = under(item)|trim %}{% if more %}<span>{{ more }}</span>{% endif %}</span>
+  <span class="cal-row-time">{{ from }}{% if to %}<br><span>{{ to }}</span>{% endif %}</span>
+</button></li>
+{% endmacro %}
+{% macro rows(day) %}
+<ul class="cal-rows">
+  {% for m in day.all_day %}{{ row(m, 'כל היום') }}{% endfor %}
+  {% for d in day.dues %}{{ row(d, 'עד ' ~ d.hour if d.assignment else d.exam.kind_label) }}{% endfor %}
+  {% for s in day.slots %}{{ row(s.meeting, s.meeting.starts, s.meeting.ends) }}{% endfor %}
+</ul>
+{% endmacro %}

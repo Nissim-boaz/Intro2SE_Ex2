@@ -1,21 +1,24 @@
-"""The timetable: each user's own day, week and month, and the fixed hours of the courses. An admin writes those. A lecturer
-uses the same page, but there every change is a request that waits for an admin."""
+"""The calendar: each user's own day, week, month and year, and the fixed hours of the courses. An admin writes those. A lecturer
+uses the same pages, but there every change is a request that waits for an admin."""
 from io import BytesIO
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, send_file, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, make_response, redirect, render_template, request, send_file, url_for
 
 from ..db import get_db
-from ..errors import NotFound, ValidationError
+from ..errors import Forbidden, NotFound, ValidationError
 from ..security import current_user, login_required, role_required
 from ..services.assignments import AssignmentService
 from ..services.calendar_export import CalendarExport, as_file
 from ..services.calendar_import import MAX_BYTES, CalendarImport, fetch
+from ..services.calendar_settings import COLORS, CalendarSettings
 from ..services.content import FileStore
 from ..services.courses import CourseService, EnrollmentService
 from ..services.meeting_requests import MeetingRequests
-from ..services.timetable import DAYS, KINDS, Meetings, Timetable
+from ..services.meetings import DAYS, KINDS, REPEATS, Meetings, parse_day, weekday_of
+from ..services.timetable import Timetable
 
 bp = Blueprint("timetable", __name__)
+VIEWS = ("day", "week", "month", "year", "list")
 
 
 def _meetings() -> Meetings:
@@ -37,52 +40,116 @@ def _assignments() -> AssignmentService:
     return AssignmentService(get_db(), FileStore(current_app.config["UPLOAD_DIR"]))
 
 
-def _form(*names: str) -> dict:
-    """These fields of the form, and the ones that every meeting has."""
-    return {name: request.form.get(name, "") for name in ("weekday", "starts", "ends", "place", *names)}
+# ---------- what was sent, and the answer ----------
+def _sent() -> dict:
+    """The fields that came. The calendar's own script sends them as JSON, and the other pages as ordinary forms."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else request.form
 
 
-def _back():
-    """Back to the same page that the form was sent from."""
-    return redirect(url_for("timetable.show", view=request.form.get("view") or None, day=request.form.get("day") or None))
+def _texts(*names: str) -> dict[str, str]:
+    data = _sent()
+    return {name: str(data.get(name) or "") for name in names}
 
 
-def _hours_page(course_id: int):
-    return redirect(url_for("timetable.course_hours", course_id=course_id))
+def _course_hours() -> dict[str, str]:
+    """The fields of hours of a course. The course page has a day of the week in its form, and the calendar has a date."""
+    fields = _texts("kind", "weekday", "starts", "ends", "place")
+    on = parse_day(_texts("on")["on"])
+    return fields | {"weekday": str(weekday_of(on))} if on else fields
 
 
-# ---------- my week ----------
+def _event() -> dict:
+    """The fields of an event of my own."""
+    fields = _texts("title", "on", "starts", "ends", "until", "repeat", "repeat_until", "place", "notes")
+    return fields | {"repeat": fields["repeat"] or "none", "all_day": _texts("all_day")["all_day"] in ("1", "on", "True")}
+
+
+def _done(message: str, course_id: int | None = None):
+    """After a change. The calendar's script gets what to say and which page to show, and a form goes back to its page."""
+    at = _texts("view", "on", "day")
+    page = url_for("timetable.show", view=at["view"] or None, day=at["on"] or at["day"] or None)
+    if request.is_json:
+        return jsonify(ok=True, message=message, url=page)
+    flash(message, "success")
+    return redirect(url_for("timetable.course_hours", course_id=course_id) if course_id else page)
+
+
+# ---------- my calendar ----------
+def _view() -> str:
+    """Which view to show: what was asked for, or the last one on this device. At first it is a day on a phone, because
+    seven days are narrow there, and a week on a computer."""
+    asked, last = request.args.get("view"), request.cookies.get("calendar_view")  # calendar.js writes the cookie
+    if asked in VIEWS:
+        return asked
+    return last if last in VIEWS else "day" if "Mobi" in request.headers.get("User-Agent", "") else "week"
+
+
 @bp.get("/timetable")
 @login_required
 def show():
-    """The signed-in user's timetable. ?view= is day, week or month, and ?day= is any day that should be on the page."""
-    db, user = get_db(), current_user()
+    """The signed-in user's calendar. ?view= is one of VIEWS, ?day= is any day that should be on the page, and ?q= looks for
+    words. With ?part=1 it is the calendar without the site around it, which is enough for moving to another page."""
+    db, user, view, words = get_db(), current_user(), _view(), request.args.get("q", "").strip()
     assignments = _assignments()
     timetable = Timetable(db, assignments)
-    build = {"day": timetable.day, "month": timetable.month}.get(request.args.get("view"), timetable.week)
-    page = build(user, request.args.get("day"))
-    # Who manages courses and sees an empty page gets links to the pages where the hours are written
-    to_fill = EnrollmentService(db).courses_for(user)[:6] if page.is_empty and user.role != "student" else []
-    return render_template("timetable/show.html", page=page, days=DAYS, to_fill=to_fill, now=assignments.clock())
+    if view == "list" and words:
+        page = timetable.search(user, words)
+    else:
+        build = {"day": timetable.day, "week": timetable.week, "month": timetable.month, "year": timetable.year, "list": timetable.upcoming}
+        page = build[view](user, request.args.get("day"))
+    shown, hidden = _meetings().of_user(user)
+    calendars = CalendarSettings(db).of_user(user)
+    part = request.args.get("part") == "1"
+    enrollments = EnrollmentService(db)
+    answer = make_response(render_template(
+        "timetable/_page.html" if part else "timetable/show.html", page=page, words=words, days=DAYS, kinds=KINDS, repeats=REPEATS,
+        colors=COLORS, calendars=calendars, tones={c.key: c.color for c in calendars if c.color},
+        no_hours=not any(m.course_id for m in shown + hidden),
+        managed=[] if part else [c for c in enrollments.courses_for(user) if enrollments.can_manage(c.id, user)], now=assignments.clock()))
+    if part:
+        answer.headers["Cache-Control"] = "private, no-store"
+    return answer
 
 
 @bp.post("/timetable/meetings")
 @login_required
 def add_own():
-    """Add something to my own timetable. Only I see it."""
-    meeting = _meetings().add_own(current_user(), **_form("title", "repeat", "on", "until"))
-    flash(f"״{meeting.title}״ נוסף למערכת שלך", "success")
-    return _back()
+    """Add an event to my own calendar. Only I see it."""
+    return _done(f"״{_meetings().add_own(current_user(), **_event()).title}״ נוסף")
+
+
+@bp.post("/meetings/<int:meeting_id>/move")
+@login_required
+def move(meeting_id: int):
+    """An event of mine was dragged to another time. The hours of a course are only changed in the form, and not by mistake."""
+    if not _meetings().editable(meeting_id, current_user()).is_own:
+        raise Forbidden("את השעות של קורס משנים דרך ״עריכה״")
+    meeting = _meetings().move(meeting_id, **_texts("was", "on", "starts", "ends"))
+    often = {"none": "", "week": " בכל השבועות"}.get(meeting.repeat, " בכל הפעמים")
+    return _done(f"״{meeting.title}״ הוזז{often}")
 
 
 @bp.post("/meetings/<int:meeting_id>/hide")
 @login_required
 def hide(meeting_id: int):
-    """Hide hours of a course from my timetable (a group that isn't mine), or show them again."""
-    hidden = request.form.get("hidden") == "1"
+    """Hide hours of a course from my calendar (a group that isn't mine), or show them again."""
+    hidden = _texts("hidden")["hidden"] == "1"
     _meetings().set_hidden(current_user(), meeting_id, hidden)
-    flash("הוסתר מהמערכת שלך. אפשר להחזיר למטה בעמוד" if hidden else "חזר למערכת שלך", "success")
-    return _back()
+    return _done("הוסתר אצלך. אפשר להחזיר ב״יומנים״" if hidden else "חזר ליומן שלך")
+
+
+@bp.post("/timetable/calendars/settings")
+@login_required
+def calendar_settings():
+    """Show or hide one of my calendars, or choose its colour. Nobody else sees a difference."""
+    settings, user, data = CalendarSettings(get_db()), current_user(), _sent()
+    calendar = str(data.get("calendar") or "")
+    if "shown" in data:
+        settings.show(user, calendar, bool(data["shown"]))
+    if "color" in data:
+        settings.paint(user, calendar, str(data["color"] or ""))
+    return jsonify(ok=True)
 
 
 # ---------- other calendars ----------
@@ -100,7 +167,7 @@ def _ics(data: bytes, download: str = ""):
 @bp.get("/timetable/calendars")
 @login_required
 def calendars():
-    """Taking the timetable to Google Calendar or the iPhone, and bringing events from there."""
+    """Taking the calendar to Google Calendar or the iPhone, and bringing events from there."""
     token = _export().token(current_user())
     link = ""
     if token:
@@ -161,7 +228,7 @@ def import_calendar():
     else:
         raise ValidationError("צריך לבחור קובץ או להדביק קישור")
     added = CalendarImport(get_db()).add(current_user(), data)
-    text = {0: "לא נמצאו אירועים חדשים מהיום והלאה", 1: "אירוע אחד נוסף למערכת שלך"}.get(added, f"{added} אירועים נוספו למערכת שלך")
+    text = {0: "לא נמצאו אירועים חדשים מהיום והלאה", 1: "אירוע אחד נוסף ליומן שלך"}.get(added, f"{added} אירועים נוספו ליומן שלך")
     flash(text, "success")
     return redirect(url_for("timetable.calendars"))
 
@@ -193,15 +260,13 @@ def course_hours(course_id: int):
 def add_to_course(course_id: int):
     if current_user().is_admin:
         CourseService(get_db()).get(course_id)
-        _meetings().add_to_course(course_id, **_form("kind"))
-        flash("השעות נוספו. הן מופיעות עכשיו במערכת של כל מי שבקורס", "success")
-    else:
-        _requests().ask(course_id, current_user(), "add", **_form("kind"))
-        flash(SENT, "success")
-    return _hours_page(course_id)
+        _meetings().add_to_course(course_id, **_course_hours())
+        return _done("השעות נוספו. הן מופיעות עכשיו אצל כל מי שבקורס", course_id)
+    _requests().ask(course_id, current_user(), "add", **_course_hours())
+    return _done(SENT, course_id)
 
 
-# ---------- one meeting: of a course, or my own ----------
+# ---------- changing one: of a course, or my own ----------
 def _asks(meeting) -> bool:
     """Is this a lecturer with hours of a course? Then it is only a request, and MeetingRequests checks who it is."""
     return not meeting.is_own and not current_user().is_admin
@@ -212,13 +277,14 @@ def _asks(meeting) -> bool:
 def edit(meeting_id: int):
     meeting = _meetings().get(meeting_id)
     if _asks(meeting):
-        _requests().ask(meeting.course_id, current_user(), "change", meeting_id, **_form("kind"))
-        flash(SENT, "success")
-        return _hours_page(meeting.course_id)
+        _requests().ask(meeting.course_id, current_user(), "change", meeting_id, **_course_hours())
+        return _done(SENT, meeting.course_id)
     _meetings().editable(meeting_id, current_user())
-    _meetings().update(meeting_id, **_form("kind", "title", "repeat", "on", "until"))
-    flash("השינויים נשמרו", "success")
-    return _back() if meeting.is_own else _hours_page(meeting.course_id)
+    if meeting.is_own:
+        _meetings().update_own(meeting_id, **_event())
+    else:
+        _meetings().update_hours(meeting_id, **_course_hours())
+    return _done("השינויים נשמרו", meeting.course_id)
 
 
 @bp.post("/meetings/<int:meeting_id>/delete")
@@ -227,12 +293,10 @@ def delete(meeting_id: int):
     meeting = _meetings().get(meeting_id)
     if _asks(meeting):
         _requests().ask(meeting.course_id, current_user(), "delete", meeting_id)
-        flash(SENT, "success")
-        return _hours_page(meeting.course_id)
+        return _done(SENT, meeting.course_id)
     _meetings().editable(meeting_id, current_user())
     _meetings().delete(meeting_id)
-    flash("נמחק", "success")
-    return _back() if meeting.is_own else _hours_page(meeting.course_id)
+    return _done(f"״{meeting.title}״ נמחק" if meeting.is_own else "השעות נמחקו אצל כל מי שבקורס", meeting.course_id)
 
 
 @bp.post("/meeting-requests/<int:request_id>/remove")
@@ -242,8 +306,7 @@ def remove_request(request_id: int):
     course_id = _requests().get(request_id).course_id
     EnrollmentService(get_db()).require_manager(course_id, current_user())
     _requests().remove(request_id)
-    flash("הבקשה הוסרה", "success")
-    return _hours_page(course_id)
+    return _done("הבקשה הוסרה", course_id)
 
 
 # ---------- what waits for the admins ----------
@@ -257,8 +320,8 @@ def inbox():
 @role_required("admin")
 def approve(request_id: int):
     """Approve as it is, or with the corrections of the edit window."""
-    _requests().approve(request_id, **(_form("kind") if request.form.get("edited") else {}))
-    flash("אושר. השינוי מופיע עכשיו במערכת של כל מי שבקורס", "success")
+    _requests().approve(request_id, **(_course_hours() if request.form.get("edited") else {}))
+    flash("אושר. השינוי מופיע עכשיו אצל כל מי שבקורס", "success")
     return redirect(url_for("timetable.inbox"))
 
 

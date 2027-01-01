@@ -16,15 +16,17 @@ import icalendar
 from ..errors import NotFound
 from ..models import Course, User
 from .assignments import Assignment, AssignmentService
+from .calendar_settings import CalendarSettings
 from .courses import CourseService, EnrollmentService
 from .gradebook import Exam, ExamService
-from .timetable import Meeting, Meetings
+from .meetings import Meeting, Meetings
 from .users import UserService
 
 ZONE_NAME = "Asia/Jerusalem"
 ZONE = ZoneInfo(ZONE_NAME)
 OUR_MARK = "@moodleplus"  # the end of the id of every event from here, so importing it back is noticed
 DAYS_BACK = 28            # how much of the past stays in the other calendar
+RULES = {"day": "FREQ=DAILY", "week": "FREQ=WEEKLY", "2weeks": "FREQ=WEEKLY;INTERVAL=2", "month": "FREQ=MONTHLY", "year": "FREQ=YEARLY"}
 
 
 @dataclass(frozen=True)
@@ -36,8 +38,9 @@ class Event:
     starts: datetime | date
     ends: datetime | date
     place: str = ""
-    weekly: bool = False
-    until: date | None = None  # the last day of a weekly event, if it has one
+    notes: str = ""
+    repeat: str = ""           # a key of RULES, if it repeats
+    until: date | None = None  # the last day of the repetition, if it has one
 
     def component(self) -> icalendar.Event:
         event = icalendar.Event()
@@ -48,15 +51,20 @@ class Event:
         event.add("dtend", self.ends)
         if self.place:
             event.add("location", self.place)
-        if self.weekly:
+        if self.notes:
+            event.add("description", self.notes)
+        if self.repeat:
             event.add("rrule", icalendar.vRecur.from_ical(self._rule()))
         return event
 
     def _rule(self) -> str:
+        rule = RULES[self.repeat]
         if not self.until:
-            return "FREQ=WEEKLY"
+            return rule
+        if not isinstance(self.starts, datetime):
+            return f"{rule};UNTIL={self.until:%Y%m%d}"
         end = datetime.combine(self.until, datetime.max.time(), ZONE).astimezone(ZoneInfo("UTC"))
-        return f"FREQ=WEEKLY;UNTIL={end:%Y%m%dT%H%M%SZ}"
+        return f"{rule};UNTIL={end:%Y%m%dT%H%M%SZ}"
 
     def google_link(self) -> str:
         """Opens Google Calendar with the event filled in, ready to be saved."""
@@ -64,7 +72,9 @@ class Event:
         fields = {"action": "TEMPLATE", "text": self.title, "dates": f"{self.starts:{form}}/{self.ends:{form}}", "ctz": ZONE_NAME}
         if self.place:
             fields["location"] = self.place
-        if self.weekly:
+        if self.notes:
+            fields["details"] = self.notes
+        if self.repeat:
             fields["recur"] = "RRULE:" + self._rule()
         return "https://calendar.google.com/calendar/render?" + urlencode(fields)
 
@@ -90,10 +100,14 @@ class CalendarExport:
 
     # ---------- what goes out ----------
     def everything(self, user: User) -> bytes:
-        """The hours that the user sees, with the due dates and the exams of their courses. No grades and no submissions."""
-        since = self._today() - timedelta(days=DAYS_BACK)
-        events = [e for m in Meetings(self.db).of_user(user)[0] if (e := self._meeting(m, since))]
+        """The hours that the user sees, with the due dates and the exams of their courses. No grades and no submissions.
+        What came from another calendar doesn't go out, or that calendar would show it twice."""
+        since, off = self._today() - timedelta(days=DAYS_BACK), CalendarSettings(self.db).hidden(user)
+        events = [self._meeting(m, on) for m in Meetings(self.db).of_user(user)[0]
+                  if m.calendar != "imported" and m.calendar not in off and (on := m.next_on(since))]
         for course in EnrollmentService(self.db).courses_for(user):
+            if f"course-{course.id}" in off:
+                continue
             events += [self._exam(x, course) for x in ExamService(self.db).list(course.id)
                        if x.held_on and date.fromisoformat(x.held_on) >= since]
             events += [self._assignment(a, course) for a in self.assignments.list(course.id)
@@ -101,14 +115,14 @@ class CalendarExport:
         return as_file(events)
 
     def one(self, user: User, kind: str, item_id: int) -> Event:
-        """One event, if this user may see it. A weekly one starts from its next time."""
+        """One event, if this user may see it. One that repeats starts from its next time."""
         if kind == "meeting":
             meeting = Meetings(self.db).get(item_id)
             if meeting.is_own and meeting.user_id != user.id:
                 raise NotFound("האירוע לא נמצא")
             if not meeting.is_own:
                 EnrollmentService(self.db).require_member(meeting.course_id, user)
-            return self._meeting(meeting, self._today()) or self._meeting(meeting, date.min)
+            return self._meeting(meeting, meeting.next_on(self._today()) or meeting.last_before(self._today()) or self._today())
         if kind not in ("assignment", "exam"):
             raise NotFound("האירוע לא נמצא")
         item = self.assignments.get(item_id) if kind == "assignment" else ExamService(self.db).get(item_id)
@@ -124,24 +138,16 @@ class CalendarExport:
         return datetime.fromtimestamp(self.clock()).date()
 
     @staticmethod
-    def _meeting(m: Meeting, since: date) -> Event | None:
-        """The meeting from its first day after `since`, or None when it ended before."""
-        if m.all_day:
-            start, last = date.fromisoformat(m.first_on), date.fromisoformat(m.last_on)
-            return Event(f"meeting-{m.id}{OUR_MARK}", m.title, start, last + timedelta(days=1), m.place) if last >= since else None
-        first = max(since, date.fromisoformat(m.first_on)) if m.first_on else since
-        if first == date.min:
-            first = date(2026, 1, 1)
-        first += timedelta(days=(m.weekday - (first.weekday() + 1)) % 7)
+    def _meeting(m: Meeting, on: date) -> Event:
+        """The meeting as it is on this day. If it repeats, it goes on from there."""
         last = date.fromisoformat(m.last_on) if m.last_on else None
-        if last and first > last:
-            return None
-
-        def at(hour: str) -> datetime:
-            return datetime.combine(first, datetime.strptime(hour, "%H:%M").time(), ZONE)
-
+        repeat = m.repeat if m.repeat in RULES else ""
+        if m.all_day:
+            starts, ends = (on, on + timedelta(days=1)) if repeat else (date.fromisoformat(m.first_on), last + timedelta(days=1))
+        else:
+            starts, ends = (datetime.combine(on, datetime.strptime(hour, "%H:%M").time(), ZONE) for hour in (m.starts, m.ends))
         title = f"{m.title}, {m.kind_label}" if m.kind else m.title
-        return Event(f"meeting-{m.id}{OUR_MARK}", title, at(m.starts), at(m.ends), m.place, not m.once, None if m.once else last)
+        return Event(f"{m.key}{OUR_MARK}", title, starts, ends, m.place, m.notes, repeat, last if repeat else None)
 
     @staticmethod
     def _assignment(a: Assignment, course: Course) -> Event:
